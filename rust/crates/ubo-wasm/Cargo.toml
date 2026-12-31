@@ -1,0 +1,15 @@
+[package]
+name = "ubo-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bindings used by the extension"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ubo-core = { path = "../ubo-core" }
+js-sys = "0.3"
+# Must be the same version as the wasm-bindgen tool, see tools/make-wasm.sh
+wasm-bindgen = "=0.2.132"

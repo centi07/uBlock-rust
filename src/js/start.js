@@ -287,6 +287,9 @@ function createDefaultProps() {
     µb.staticNetFilteringEngine = new StaticNetFilteringEngine();
 
     try {
+        await µb.staticNetFilteringEngine.init();
+        ubolog(`Filtering engine module ready ${Date.now()-vAPI.T0} ms after launch`);
+
         ubolog(`Start sequence of loading storage-based data ${Date.now()-vAPI.T0} ms after launch`);
 
         // https://github.com/gorhill/uBlock/issues/531

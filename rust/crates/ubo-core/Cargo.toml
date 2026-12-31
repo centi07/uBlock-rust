@@ -1,0 +1,11 @@
+[package]
+name = "ubo-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Browser-independent filtering logic of uBlock Origin"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", default-features = false, features = ["use-std"] }

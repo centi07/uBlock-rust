@@ -3,7 +3,7 @@ run_options := $(filter-out $@,$(MAKECMDGOALS))
 
 .PHONY: all clean cleanassets test lint chromium opera firefox npm dig \
 	mv3-chromium mv3-firefox mv3-edge mv3-safari ubol-codemirror \
-	compare maxcost medcost mincost modifiers record wasm \
+	compare maxcost medcost mincost modifiers record wasm test-rust \
 	publish-chromium publish-edge publish-firefox \
 	publish-dev-chromium publish-dev-firefox \
 	upload-firefox upload-dev-firefox
@@ -23,7 +23,18 @@ mv3-safari-deps := $(wildcard platform/mv3/safari/*)
 
 all: chromium firefox npm
 
-dist/build/uBlock0.chromium: tools/make-chromium.sh $(sources) $(platform) $(assets)
+rust-sources := rust/Cargo.toml rust/Cargo.lock $(shell find ./rust/crates -type f)
+
+dist/build/wasm/ubo_bg.wasm: tools/make-wasm.sh $(rust-sources)
+	tools/make-wasm.sh
+
+# Build the filtering engine.
+wasm: dist/build/wasm/ubo_bg.wasm
+
+test-rust:
+	cd rust && cargo test && cargo clippy --all-targets -- -D warnings
+
+dist/build/uBlock0.chromium: tools/make-chromium.sh $(sources) $(platform) $(assets) dist/build/wasm/ubo_bg.wasm
 	tools/make-chromium.sh
 
 # Build the extension for Chromium.
@@ -35,7 +46,7 @@ dist/build/uBlock0.opera: tools/make-opera.sh $(sources) $(platform) $(assets)
 # Build the extension for Opera.
 opera: dist/build/uBlock0.opera
 
-dist/build/uBlock0.firefox: tools/make-firefox.sh $(sources) $(platform) $(assets)
+dist/build/uBlock0.firefox: tools/make-firefox.sh $(sources) $(platform) $(assets) dist/build/wasm/ubo_bg.wasm
 	tools/make-firefox.sh all
 
 # Build the extension for Firefox.
@@ -184,6 +195,4 @@ mincost:
 modifiers:
 	@echo
 record:
-	@echo
-wasm:
 	@echo

@@ -1,0 +1,79 @@
+import { createRequire } from 'module';
+import http from 'http';
+import { execFileSync } from 'child_process';
+const HOME = process.env.HOME;
+const require = createRequire(`${HOME}/.local/opt/webtools/x.js`);
+const { Builder } = require('selenium-webdriver');
+const firefox = require('selenium-webdriver/firefox');
+const [ , , dir, xpi ] = process.argv;
+execFileSync('python3', [ '-I', '-c', `import zipfile,os,sys
+z=zipfile.ZipFile(sys.argv[2],'w',zipfile.ZIP_DEFLATED,compresslevel=1)
+for r,_,fs in os.walk(sys.argv[1]):
+    for f in fs:
+        p=os.path.join(r,f); z.write(p,os.path.relpath(p,sys.argv[1]))
+z.close()`, dir, xpi ]);
+const seen = [];
+const page = port => `<!doctype html><title>t</title><div class="banner-ads-right" id="ad">ad</div><div id="ok">ok</div>
+<img src="/ads/banners/x.png"><img src="/pics/x.png"><script>
+window.r={};const t=(k,u)=>fetch(u,{mode:'no-cors'}).then(()=>r[k]='loaded',()=>r[k]='blocked');
+t('adHost','http://ib.adnxs.com:${port}/x');t('ad','http://cdn.taboola.com:${port}/libtrc/x');t('plainHost','http://cdn.plainsite.org:${port}/x');t('plain','/data.json');</script>`;
+const server = http.createServer((q, s) => { seen.push(q.headers.host.split(':')[0] + q.url); s.setHeader('content-type', q.url === '/' ? 'text/html' : 'application/javascript'); s.end(q.url === '/' ? page(server.address().port) : '1'); });
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+const uuid = '5b1f6d0e-6c1a-4c57-9d6e-0a4b8f2f7a11';
+const o = new firefox.Options().addArguments('-headless').setBinary(`${HOME}/.local/opt/firefox/firefox`)
+    .setPreference('network.dns.localDomains', 'www.testsite.com,ib.adnxs.com,cdn.taboola.com,cdn.plainsite.org')
+    .setPreference('dom.security.https_first', false).setPreference('dom.security.https_only_mode', false)
+    .setPreference('extensions.webextensions.uuids', JSON.stringify({ 'ublock-rust@localhost': uuid }));
+const d = await new Builder().forBrowser('firefox').setFirefoxOptions(o).setFirefoxService(new firefox.ServiceBuilder().addArguments('--allow-system-access')).build();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let code = 1;
+try {
+    await d.installAddon(xpi, true);
+    const main = await d.getWindowHandle();
+    const ext = async (path, wait, js) => {
+        const before = new Set(await d.getAllWindowHandles());
+        await d.setContext('chrome');
+        await d.executeScript(`gBrowser.selectedTab = gBrowser.addTab(arguments[0], { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });`, `moz-extension://${uuid}/${path}`);
+        await d.setContext('content');
+        await sleep(wait);
+        const h = (await d.getAllWindowHandles()).find(h => before.has(h) === false);
+        await d.switchTo().window(h);
+        const r = await d.executeScript(js);
+        await d.close(); await d.switchTo().window(main);
+        return r;
+    };
+    for ( let i = 0; i < 24; i++ ) {
+        await d.get(`http://www.testsite.com:${port}/`);
+        await sleep(500);
+        const r = await d.executeScript('return window.r');
+        if ( r?.ad === 'blocked' || i === 23 ) {
+            console.log('attempts', i + 1, 'fetch', r);
+            break;
+        }
+    }
+    seen.length = 0;
+    await d.get(`http://www.testsite.com:${port}/`);
+    await sleep(1500);
+    console.log('requests reaching the server:', seen);
+    console.log('cosmetic:', await d.executeScript(`return ['ad','ok'].map(id=>id+'='+getComputedStyle(document.getElementById(id)).display)`));
+    console.log('support:', (await ext('support.html', 2500, `return document.querySelector('.CodeMirror')?.wrappedJSObject?.CodeMirror?.getValue() ?? document.querySelector('.CodeMirror')?.innerText ?? document.body.innerText`))?.slice(0, 1200));
+    console.log('popup:', await ext('popup-fenix.html', 1500, `return document.body.className.slice(0,160)+' | '+(document.querySelector('#version')?.textContent||'')`));
+    code = 0;
+    // RESTART: force a selfie, reload the extension, then check again
+    const made = await ext('dashboard.html', 800, `return new Promise(r => browser.runtime.getBackgroundPage().then(async w => {
+        const s = w.document.createElement('script'); s.type = 'module'; s.src = '/js/e2e-selfie.js'; w.document.body.append(s);
+        for ( let i = 0; i < 60 && !w.e2eSelfie; i++ ) { await new Promise(r => setTimeout(r, 250)); } r(String(w.e2eSelfie)); }))`);
+    console.log('selfie:', made);
+    await d.setContext('chrome');
+    await d.executeScript(`const id='ublock-rust@localhost'; return AddonManager.getAddonByID(id).then(async a => { await a.disable(); await a.enable(); })`);
+    await d.setContext('content');
+    await sleep(4000);
+    seen.length = 0;
+    await d.get(`http://www.testsite.com:${port}/`);
+    await sleep(1500);
+    console.log('after restart:', await d.executeScript('return window.r'), seen);
+    console.log('ready:', (await ext('support.html', 2500, `return document.querySelector('.CodeMirror')?.innerText`))?.match(/allReadyAfter.*/)?.[0]);
+    await d.setContext('chrome'); const errs = await d.executeScript(`return Services.console.getMessageArray().map(m=>String(m.message||m)).filter(m=>m.includes(arguments[0]) && /Error/.test(m) && !/localization/.test(m)).map(m=>m.slice(0,300)).slice(-8)`, uuid); console.log('console:', errs);
+} catch (e) { console.log(`${e}`.slice(0, 1500)); }
+await d.quit(); server.close(); process.exit(code);
