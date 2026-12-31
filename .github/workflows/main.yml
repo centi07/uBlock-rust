@@ -1,56 +1,106 @@
-name: uBO release
+name: Release
 
+# A tag such as rust-1.78.3b5 creates a draft release with the four packages.
+# When started by hand, the packages are only attached to the run.
 on:
-  create:
-    branches: master
+  push:
+    tags:
+      - 'rust-*'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    permissions:
-      contents: write # for creating release
     name: Build packages
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    timeout-minutes: 60
     steps:
       - name: Clone repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Clone uAssets
+      - name: Clone libraries
         run: |
-          tools/pull-assets.sh
-      - name: Get release information
-        run: |
-          echo "VERSION=${GITHUB_REF/refs\/tags\//}" >> $GITHUB_ENV
-      - name: Build filtering engine
+          git submodule update --init --depth 1 \
+            platform/mv3/extension/lib/codemirror/codemirror-ubol \
+            platform/mv3/extension/lib/s14e-serializer
+      - name: Check version
+        if: github.ref_type == 'tag'
+        run: tools/make-release-packages.py --check-tag "$GITHUB_REF_NAME"
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Rust tools
         run: |
           rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
           rustup default stable
           tools/install-wasm-tools.sh
-          make test-rust
-          make wasm
-      - name: Build MV2 packages
-        run: |
-          tools/make-chromium.sh ${{ env.VERSION }}
-          tools/make-firefox.sh ${{ env.VERSION }}
-      - name: Assemble release notes
-        run: |
-          > release.body.txt
-          grep -m1 -B10000 -- "----------" CHANGELOG.md >> release.body.txt
-          sed -e 's/%version%/${{ env.VERSION }}/g' .github/workflows/RELEASE.HEAD.md >> release.body.txt
-      - name: Create GitHub release
-        id: create_release
+      - name: Test filtering engine
+        run: make test-rust
+      - name: Build full version
+        run: make chromium firefox
+      - name: Build Lite
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }} # some lists may have to be fetched with gh
         run: |
-          gh release create ${{ env.VERSION }} \
-            --title "${{ env.VERSION }}" \
-            --prerelease \
-            --draft \
-            --notes-file release.body.txt
-          gh release upload ${{ env.VERSION }} \
-            dist/build/uBlock0_${{ env.VERSION }}.chromium.zip \
-            dist/build/uBlock0_${{ env.VERSION }}.firefox.xpi
+          make mv3-chromium
+          make mv3-firefox
+      - name: Create packages
+        run: |
+          tools/make-release-packages.py packages
+          cd packages && sha256sum -- *
+      - name: Store packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Create draft release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # for creating release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - name: Create release
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::warning::There is already a release for $TAG, which is left as is. The packages are attached to this run."
+            exit 0
+          fi
+          previous=$(gh release list --exclude-drafts --limit 100 --json tagName \
+            --jq '[.[].tagName | select(startswith("rust-"))][0] // empty')
+          {
+            echo "## Changes"
+            echo
+            if [ -n "$previous" ]; then
+              gh api "repos/$GH_REPO/compare/$previous...$TAG" \
+                --jq '.commits | reverse | .[].commit.message | "- " + split("\n")[0]'
+              echo
+              echo "[All changes since $previous](https://github.com/$GH_REPO/compare/$previous...$TAG)"
+            fi
+            echo
+            cat .github/workflows/RELEASE.HEAD.md
+          } > notes.md
+          gh release create "$TAG" packages/* --verify-tag --draft \
+            --title "uBlock Rust ${TAG#rust-}" --notes-file notes.md

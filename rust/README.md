@@ -43,6 +43,17 @@ package of which is created with `tools/make-nodejs.sh`:
   regexes, LZ4 decompression
 - `firefox-e2e.mjs`, `chrome-e2e.mjs`: the extension in an actual browser
 
+## Releases
+
+1. Increase the version in `dist/version`, then commit and push
+2. Push the matching tag: `rust-1.78.3b6` for version `1.78.3.6`
+3. `.github/workflows/main.yml` builds the four packages and creates a draft
+   release with these, to be published by hand
+
+The workflow can also be started by hand from the Actions page: the packages are
+then only attached to the run. `tools/make-release-packages.py` creates the same
+packages out of a local build.
+
 ## What is still in JavaScript
 
 Everything which mostly consists of calls to the browser, such as listeners,
