@@ -21,14 +21,12 @@
 
 import * as makeScriptlets from './make-scriptlets.js';
 import * as s14e from '../../lib/s14e-serializer.js';
-import * as sfp from '../static-filtering-parser.js';
-import { minimizeRules, minimizeRuleset, validateRules } from '../ubo-parser.js';
+import { compileCustomFilters, finalizeRules } from '../ubo-parser.js';
 import { builtinScriptlets } from '../resources/scriptlets.js';
 import { fetchList } from './fetch-list.js';
 import { getTrustedTokens } from '../trusted-tokens.js';
 import { initWasm } from '../wasm-loader.js';
 import { makeCosmeticScripts } from './make-cosmetic-filters.js';
-import { parseNetworkFilter } from '../ubo-parser.js';
 import { safeReplace } from './safe-replace.js';
 
 /******************************************************************************/
@@ -84,152 +82,6 @@ function extractMetadataFromList(content, fields) {
         out.expires = parseExpires(out.expires);
     }
     return out;
-}
-
-/******************************************************************************/
-
-function compileScriptletFilter(parser, output) {
-    if ( parser.hasOptions() === false ) { return; }
-    const exception = parser.isException();
-    const args = parser.getScriptletArgs();
-    const argsToken = JSON.stringify(args);
-    for ( const { hn, not, bad } of parser.getExtFilterDomainIterator() ) {
-        if ( bad ) { continue; }
-        if ( exception ) { continue; }
-        const details = output.get(argsToken) ?? {};
-        if ( details.args === undefined ) {
-            details.args = args;
-            details.trustedSource = parser.options.trustedSource;
-            output.set(argsToken, details);
-        }
-        if ( not ) {
-            details.excludeMatches ??= [];
-            details.excludeMatches.push(hn);
-            continue;
-        }
-        details.matches ??= [];
-        if ( details.matches[0] === '*' ) { continue; }
-        if ( hn !== '*' ) {
-            details.matches.push(hn);
-        } else if ( parser.options.trustedSource ) {
-            details.matches = [ '*' ];
-        }
-    }
-}
-
-/******************************************************************************/
-
-export function compileCosmeticFilter(parser, output) {
-    const { compiled, exception } = parser.result;
-    if ( compiled === undefined ) { return; }
-    const sanitized = sanitizeCompiledCosmeticFilter(compiled);
-    const matches = [];
-    const excludeMatches = [];
-    for ( const { hn, not, bad } of parser.getExtFilterDomainIterator() ) {
-        if ( bad ) { continue; }
-        if ( not && exception ) { continue; }
-        if ( not || exception ) {
-            excludeMatches.push(hn);
-        } else if ( hn === '*' ) {
-            if ( parser.options.trustedSource !== true ) { continue; }
-            matches.length = 0;
-            matches.push('*');
-        } else {
-            if ( matches[0] === '*' ) { continue; }
-            matches.push(hn);
-        }
-    }
-    // This should not happen
-    if ( matches.length === 0 && excludeMatches.length === 0 ) { return; }
-    // Only negated hostnames => generic cosmetic filter
-    if ( exception === false ) {
-        if ( matches.length === 0 && excludeMatches.length !== 0 ) { return; }
-    }
-    const details = output.get(sanitized) ?? {};
-    if ( details.matches === undefined ) {
-        details.matches = [];
-        details.excludeMatches = [];
-        output.set(sanitized, details);
-    }
-    if ( matches.length ) {
-        if ( matches.includes('*') ) {
-            details.matches = [ '*' ];
-        } else if ( details.matches.includes('*') === false ) {
-            details.matches.push(...matches);
-        }
-    }
-    if ( excludeMatches.length ) {
-        details.excludeMatches.push(...excludeMatches);
-    }
-}
-
-function sanitizeCompiledCosmeticFilter(compiled) {
-    if ( compiled.startsWith('{') === false ) { return compiled; }
-    const parsed = JSON.parse(compiled);
-    parsed.raw = undefined;
-    return JSON.stringify(parsed);
-}
-
-/******************************************************************************/
-
-export function compileFilters(listid, text, context = {}) {
-    if ( Boolean(text) === false ) { return; }
-
-    const parser = new sfp.AstFilterParser(context);
-
-    const unminimizedRules = [];
-    const specificCosmeticDetails = new Map();
-    const scriptletDetails = new Map();
-
-    const lines = text.split(/\n/).map(a => a.trim());
-    const filterStats = {
-       total: 0,
-       accepted: 0,
-       rejected: 0,
-    };
-    for ( const line of lines ) {
-        parser.parse(line);
-        if ( parser.hasError() ) { continue; }
-        if ( parser.isScriptletFilter() ) {
-            if ( parser.hasOptions() === false ) { continue; }
-            compileScriptletFilter(parser, scriptletDetails);
-            continue;
-        }
-        if ( parser.isCosmeticFilter() ) {
-            if ( parser.hasOptions() === false ) { continue; }
-            compileCosmeticFilter(parser, specificCosmeticDetails);
-            continue;
-        }
-        if ( parser.isNetworkFilter() ) {
-            filterStats.total += 1;
-            const result = parseNetworkFilter(parser, { resourceTypes }, unminimizedRules);
-            if ( result ) {
-                filterStats.accepted += 1;
-            } else {
-                filterStats.rejected += 1;
-            }
-            continue;
-        }
-    }
-
-    let minimizedRules = minimizeRuleset(unminimizedRules);
-    minimizedRules = minimizeRules(minimizedRules);
-    minimizedRules = validateRules(minimizedRules);
-    const regexRuleCount = minimizedRules.reduce((a, b) => {
-        return b.condition.regexFilter ? a+1 : a;
-    }, 0);
-
-    return {
-        filterStats,
-        ruleStats: {
-            total: minimizedRules.length,
-            plain: minimizedRules.length - regexRuleCount,
-            regex: regexRuleCount,
-        },
-        dnrRules: minimizedRules,
-        specificCosmeticDetails,
-        scriptletDetails,
-    };
 }
 
 /******************************************************************************/
@@ -324,9 +176,7 @@ export async function toMv3Data(rulesetid, compiledData) {
 
     const output = {}
     if ( compiledData.dnrRules.length ) {
-        output.dnrRules = minimizeRuleset(compiledData.dnrRules);
-        output.dnrRules = minimizeRules(output.dnrRules);
-        output.dnrRules = validateRules(output.dnrRules);
+        output.dnrRules = finalizeRules(compiledData.dnrRules);
     }
     if ( isolated.length ) {
         output.isolated = isolated;
@@ -365,12 +215,11 @@ async function updateList(list) {
         metadata.homepage = undefined;
     }
 
-    const compiled = compileFilters(list.id, text, {
+    const compiled = compileCustomFilters(text, {
         nativeCssHas: true,
+        resourceTypes,
         trustedTokens: getTrustedTokens(),
     });
-    if ( Boolean(compiled) === false ) { return; }
-
     await browser.runtime.sendMessage({
         what: 'compileFilters:updateImportedListData',
         listid: list.id,
@@ -486,9 +335,9 @@ async function compileSandboxFilters() {
         what: 'compileFilters:getUserList'
     });
     if ( Boolean(text) === false ) { return; }
-    return compileFilters('sandbox', text, {
-        localSource: true,
+    return compileCustomFilters(text, {
         nativeCssHas: true,
+        resourceTypes,
         trustedSource: true,
     });
 }

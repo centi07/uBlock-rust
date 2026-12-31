@@ -54,7 +54,7 @@ thread_local! {
     static PUNYCODER: URL = URL::new("https://ublock0.invalid/");
 }
 
-const HOST: Host = Host { compile_regex, normalize_hostname, is_valid_xpath };
+pub(crate) const HOST: Host = Host { compile_regex, normalize_hostname, is_valid_xpath };
 
 /// The hostname is left as is when an attempt is made to set an invalid one.
 fn normalize_hostname(hostname: &str) -> Option<String> {

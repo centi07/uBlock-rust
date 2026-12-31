@@ -27,7 +27,7 @@ mod db;
 mod scriptlet;
 
 pub use cache::Kind;
-pub use cosmetic::{Cosmetic, Generic, Injected, SiteOptions, Specific};
+pub use cosmetic::{Cosmetic, Generic, Injected, SiteOptions, Specific, key_from_selector};
 pub use scriptlet::SiteScriptlet;
 
 use crate::list::{ListOptions, ListWriter, section};

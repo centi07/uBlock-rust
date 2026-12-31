@@ -34,6 +34,8 @@ package of which is created with `tools/make-nodejs.sh`:
 - `ext.mjs`: compilation and lookup of cosmetic, scriptlet, HTML and header
   filters
 - `rules.mjs`: dynamic rules, and their precedence over static filters
+- `rulesets.mjs`: `declarativeNetRequest` rulesets created out of filter lists
+- `custom.mjs`: rules and scripts for custom filters in the MV3 extension
 - `firefox-e2e.mjs`, `chrome-e2e.mjs`: the extension in an actual browser
 
 ## Differences with the original
@@ -46,3 +48,11 @@ version does not have:
 - `.ad:matches-media(print)` loses its selector
 - `*#@#.ad` hides elements instead of being an exception
 - Changing a temporary URL rule can change the permanent one
+
+Those are not patched for `rulesets.mjs` and `custom.mjs`, which report or skip
+the affected filters:
+
+- `$important,header=` results in a rule which allows instead of blocking
+- `@@...$uritransform=` results in a rule which transforms
+- `|||$doc` prevents the creation of the whole ruleset
+- Custom filters: some subdomains are kept where the domain is listed

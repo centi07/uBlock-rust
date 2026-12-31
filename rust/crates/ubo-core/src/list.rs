@@ -26,6 +26,7 @@ use crate::js::trim;
 use crate::sfp::nodes::{AST_TYPE_EXTENDED, AST_TYPE_NETWORK};
 use crate::sfp::{Parser, preparser};
 use crate::snfe::compiler::{self, Error, Section};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Lines end with a line feed, or a carriage return where there is no line
@@ -45,6 +46,16 @@ impl<'a> Lines<'a> {
         let end = self.0.find('\n').or_else(|| self.0.find('\r')).unwrap_or(self.0.len());
         let line = &self.0[..end];
         self.0 = self.0.get(end + 1..).unwrap_or("");
+        Some(line)
+    }
+
+    /// Long filters can be split into many indented lines.
+    pub fn next_logical(&mut self) -> Option<Cow<'a, str>> {
+        let mut line = Cow::from(self.next()?);
+        while line.ends_with(" \\") && self.0.starts_with("    ") {
+            let next = self.next().unwrap_or("");
+            line = [trim(&line[..line.len() - 2]), trim(next)].concat().into();
+        }
         Some(line)
     }
 }
@@ -108,16 +119,9 @@ pub fn compile_list(parser: &mut Parser, text: &str, options: &ListOptions) -> C
     let name = options.name;
     let text = preparser::prune(text, options.env);
     let mut lines = Lines::new(&text);
-    let mut joined;
 
-    while let Some(mut line) = lines.next() {
-        // Long filters can be split into many indented lines
-        while line.ends_with(" \\") && lines.0.starts_with("    ") {
-            let next = lines.next().unwrap_or("");
-            joined = [trim(&line[..line.len() - 2]), trim(next)].concat();
-            line = joined.as_str();
-        }
-        parser.parse(line);
+    while let Some(line) = lines.next_logical() {
+        parser.parse(&line);
         let ast = &parser.ast;
         if ast.kind != AST_TYPE_NETWORK && ast.kind != AST_TYPE_EXTENDED {
             continue;

@@ -79,30 +79,49 @@ pub fn parse_header(value: &str, compiler: Compiler) -> HeaderValue {
     out
 }
 
-/// Whether a value in the form `/pattern/replacement/flags` is valid. The
-/// pattern can be empty only if allowed to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplaceByRegex<'a> {
+    pub pattern: String,
+    pub replacement: String,
+    pub flags: &'a str,
+}
+
+/// Value in the form `/pattern/replacement/flags`.
 ///
 /// https://adguard.com/kb/general/ad-filtering/create-own-filters/#replace-modifier
-pub fn is_valid_replace_by_regex(s: &str, compiler: Compiler, allow_empty: bool) -> bool {
+pub fn parse_replace_by_regex(s: &str) -> Option<ReplaceByRegex<'_>> {
     if !s.starts_with('/') {
-        return false;
+        return None;
     }
     let mut parser = ArglistParser::new('/');
-    parser.next_arg(s, 1);
-    let mut pattern = slice(s, parser.arg_beg, parser.arg_end).to_owned();
-    if parser.transform {
-        pattern = parser.normalize_arg(&pattern);
-    }
-    let end = parser.separator_end;
-    parser.next_arg(s, end);
-    if parser.separator_end == parser.separator_beg {
-        return false;
-    }
-    if pattern.is_empty() {
-        return allow_empty;
-    }
-    pattern = unescape_char(&unescape_char(&pattern, '$'), ',');
-    compiler(&pattern, slice_from(s, parser.separator_end)).is_some()
+    let mut next = |beg| {
+        parser.next_arg(s, beg);
+        let mut arg = slice(s, parser.arg_beg, parser.arg_end).to_owned();
+        if parser.transform {
+            arg = parser.normalize_arg(&arg);
+        }
+        let arg = unescape_char(&unescape_char(&arg, '$'), ',');
+        (arg, parser.separator_beg, parser.separator_end)
+    };
+    let (pattern, _, end) = next(1);
+    let (replacement, beg, end) = next(end);
+    (beg != end).then(|| ReplaceByRegex { pattern, replacement, flags: slice_from(s, end) })
+}
+
+/// The pattern can be empty only if allowed to.
+pub fn is_valid_replace_by_regex(s: &str, compiler: Compiler, allow_empty: bool) -> bool {
+    parse_replace_by_regex(s).is_some_and(|parsed| match parsed.pattern.as_str() {
+        "" => allow_empty,
+        pattern => compiler(pattern, parsed.flags).is_some(),
+    })
+}
+
+/// Name of the parameter in a `removeparam=` option, empty for all of them.
+/// `None` if this is not about a specific parameter.
+pub fn plain_param_name(value: &str) -> Option<&str> {
+    let name = trim(value);
+    let is_plain = !name.starts_with('~') && !name.contains('|') && regex_literal(name).is_none();
+    is_plain.then_some(name)
 }
 
 pub fn is_valid_replace(s: &str, compiler: Compiler) -> bool {

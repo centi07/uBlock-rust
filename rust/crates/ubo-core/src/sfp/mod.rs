@@ -31,7 +31,7 @@ pub mod preparser;
 mod selector;
 pub mod values;
 
-pub use parser::{Ast, ExtResult, Parser, ParserOptions};
+pub use parser::{Ast, DomainEntry, ExtResult, Parser, ParserOptions};
 pub use selector::{SelectorCompiler, SelectorOptions};
 
 use crate::regex::Compiler;

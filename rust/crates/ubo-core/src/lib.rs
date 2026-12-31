@@ -24,6 +24,7 @@
 pub mod arglist;
 pub mod biditrie;
 pub mod css;
+pub mod dnr;
 pub mod ext;
 pub mod hntrie;
 pub mod js;

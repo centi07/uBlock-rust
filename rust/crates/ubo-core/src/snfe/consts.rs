@@ -131,8 +131,9 @@ impl ModifierType {
     }
 
     /// Both redirect types share the same realm.
-    pub fn realm(self) -> u32 {
-        (self as u32 - 1).max(1) << MODIFY_SHIFT
+    pub const fn realm(self) -> u32 {
+        let id = self as u32;
+        (if id == 1 { 1 } else { id - 1 }) << MODIFY_SHIFT
     }
 }
 

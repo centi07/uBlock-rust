@@ -67,16 +67,19 @@ fn is_simplest(selector: &str) -> bool {
     !selector.is_empty() && name_len(selector, is_name) == selector.len()
 }
 
-/// The class or id to look up a selector with, as UTF-16 units.
-fn key_from_selector(selector: &str) -> Option<Vec<u16>> {
-    if is_simplest(selector) {
-        return Some(selector.encode_utf16().collect());
-    }
+/// The class or id to look up a selector with. It might not be suitable for a
+/// list of selectors.
+pub fn key_from_selector(selector: &str) -> Option<String> {
+    utf16_key(selector).map(|key| String::from_utf16_lossy(&key))
+}
+
+fn single_selector_key(selector: &str) -> Option<Vec<u16>> {
+    if selector.contains(',') { None } else { utf16_key(selector) }
+}
+
+fn utf16_key(selector: &str) -> Option<Vec<u16>> {
     let len = name_len(selector, |b| is_name(b) || b == b'\\');
     let key = if len != 0 { &selector[..len] } else { inner_key(selector)? };
-    if selector.contains(',') {
-        return None;
-    }
     if key.contains('\\') { unescaped_key(selector) } else { Some(key.encode_utf16().collect()) }
 }
 
@@ -204,7 +207,7 @@ pub fn compile(ast: &Ast, options: &ListOptions, writer: &mut ListWriter) -> Res
         writer.select(COSMETIC_SPECIFIC).push(&line);
         return Ok(());
     }
-    let line = if let Some(key) = key_from_selector(compiled) {
+    let line = if let Some(key) = single_selector_key(compiled) {
         json!([LOW_GENERIC, hash_from_key(&key), compiled])
     } else if is_simple_high_generic(compiled) {
         json!([HIGH_GENERIC_SIMPLE, compiled])
@@ -548,7 +551,7 @@ mod tests {
     use super::*;
 
     fn key(selector: &str) -> Option<String> {
-        key_from_selector(selector).map(|key| String::from_utf16_lossy(&key))
+        single_selector_key(selector).map(|key| String::from_utf16_lossy(&key))
     }
 
     #[test]

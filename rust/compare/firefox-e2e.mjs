@@ -109,6 +109,14 @@ try {
     await d.get(`http://www.testsite.com:${port}/cookie`); await sleep(1500);
     console.log('logger:', (await readLog(`return entries.map(s => JSON.parse(s)).filter(a => a.realm !== 'message').map(a =>
         [ a.realm, a.type, a.url, JSON.stringify(a.filter, (k, v) => k === 'tokenHash' ? undefined : v) ].join(' ')).sort().join('\\n')`)).replaceAll(port, 'PORT'));
+    console.log('DNR rules:', await ext('dashboard.html', 800, `return (async ( ) => { const { vAPI } = window.wrappedJSObject ?? window;
+        const s14e = await import('/js/s14e-serializer.js');
+        const r = s14e.deserialize(await vAPI.messaging.send('devTools', { what: 'snfeToDNR' }));
+        const { ruleset, ...rest } = r.network;
+        const sorted = (k, v) => v instanceof Object && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v;
+        const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(ruleset.map(a => JSON.stringify({ ...a, id: undefined }, sorted)).sort().join()));
+        return [ ruleset.length, new Uint32Array(digest).join('-'), rest.acceptedFilterCount, rest.generichideExclusions.length, r.specificCosmetic?.size, r.scriptlet?.size ].join(' ');
+    })()`));
     console.log('picker:', await ext('web_accessible_resources/epicker-ui.html', 1500, `return document.querySelector('.CodeMirror') !== null`));
     code = 0;
     // RESTART: force a selfie, reload the extension, then check again

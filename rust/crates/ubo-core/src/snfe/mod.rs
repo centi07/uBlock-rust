@@ -22,7 +22,7 @@
 //! Static network filtering engine, see `src/js/static-net-filtering.js`.
 
 pub mod compiler;
-mod consts;
+pub(crate) mod consts;
 mod header;
 mod log;
 mod request;

@@ -415,6 +415,50 @@ pub fn tokenizable_string(source: &str) -> String {
     chars.into_iter().collect()
 }
 
+/// Whether a regular expression is supported by RE2, i.e. there are no
+/// lookaround assertions.
+pub fn is_re2(source: &str) -> bool {
+    fn is_supported(node: &Node) -> bool {
+        match node {
+            Node::Group(kind, node) => *kind == GroupKind::Plain && is_supported(node),
+            Node::Quantifier { node, .. } => is_supported(node),
+            Node::Sequence(nodes) | Node::Alternation(nodes) => nodes.iter().all(is_supported),
+            _ => true,
+        }
+    }
+    parse(source).is_some_and(|tree| is_supported(&tree))
+}
+
+/// Convert to a pattern where only the wildcard is special, if possible.
+pub fn to_header_pattern(source: &str) -> Option<String> {
+    fn convert(node: &Node, out: &mut String) -> Option<()> {
+        match node {
+            Node::Sequence(nodes) => nodes.iter().try_for_each(|node| convert(node, out))?,
+            Node::Group(GroupKind::NegativeLookAhead | GroupKind::NegativeLookBehind, _) => return None,
+            Node::Group(_, node) => convert(node, out)?,
+            Node::HexChar(c) => out.push(*c),
+            Node::String(chars) => out.extend(chars),
+            Node::Special('^' | '$') | Node::Comment => {}
+            _ => return None,
+        }
+        Some(())
+    }
+    let tree = parse(source)?;
+    let mut out = String::new();
+    convert(&tree, &mut out)?;
+    if let Node::Sequence(nodes) = &tree
+        && let (Some(first), Some(last)) = (nodes.first(), nodes.last())
+    {
+        if *first != Node::Special('^') {
+            out.insert(0, '*');
+        }
+        if *last != Node::Special('$') {
+            out.push('*');
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

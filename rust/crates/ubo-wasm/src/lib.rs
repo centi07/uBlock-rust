@@ -26,6 +26,7 @@
 //! the call is in progress, at least up to version 12.4. Strings and `Vec` are
 //! fine.
 
+mod dnr;
 mod ext;
 mod parser;
 mod rules;

@@ -24,15 +24,12 @@ import './lib/regexanalyzer/regex.js';
 import * as makeScriptlets from './js/offscreen/make-scriptlets.js';
 
 import {
-    dnrRulesetFromRawLists,
-    mergeRules,
-} from './js/static-dnr-filtering.js';
-import {
-    expandRemoveparamsRule,
+    expandRemoveparamsRules,
     minimizeRuleset,
 } from './js/ubo-parser.js';
 
 import { builtinScriptlets } from './js/resources/scriptlets.js';
+import { dnrRulesetFromRawLists } from './js/static-dnr-filtering.js';
 import { execSync } from 'node:child_process';
 import { fetchList } from './js/offscreen/fetch-list.js';
 import fs from 'fs/promises';
@@ -569,7 +566,7 @@ async function processDnrRules(assetDetails, network, dnrRules) {
         }
     }
 
-    const staticRules = await patchRuleset(
+    let staticRules = await patchRuleset(
         dnrRules.filter(rule => isGood(rule) && isRegex(rule) === false)
     );
     log(staticRules
@@ -592,11 +589,7 @@ async function processDnrRules(assetDetails, network, dnrRules) {
     });
 
     // Patch removeParams rules as needed
-    for ( const rule of staticRules ) {
-        if ( rule.action.redirect?.transform?.queryTransform?.removeParams ) {
-            expandRemoveparamsRule(rule, staticRules);
-        }
-    }
+    staticRules = expandRemoveparamsRules(staticRules);
 
     // Minimize rulesets
     const minimizedStaticRuleset = minimizeRuleset(staticRules);
@@ -1075,7 +1068,6 @@ async function rulesetFromURLs(assetDetails) {
         toStrictBlockRule(rule, strictBlocked);
     }
     if ( strictBlocked.size !== 0 ) {
-        mergeRules(strictBlocked, 'requestDomains');
         writeFile(`${rulesetDir}/strictblock/${assetDetails.id}.json`,
             toJSONRuleset(Array.from(strictBlocked.values()))
         );
