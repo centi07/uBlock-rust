@@ -19,10 +19,12 @@
     Home: https://github.com/gorhill/uBlock
 */
 
+import { enableWASM, pslInit } from './index.js';
 import fs from 'fs';
-import { pslInit } from './index.js';
 
 /******************************************************************************/
+
+await enableWASM();
 
 fs.mkdirSync('./build', { recursive: true });
 fs.writeFileSync('./build/publicsuffixlist.json',

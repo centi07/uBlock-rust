@@ -25,7 +25,11 @@
 use std::cell::OnceCell;
 
 pub trait Regex {
-    fn test(&self, text: &str) -> bool;
+    /// End of the first match, in UTF-16 code units.
+    fn match_end(&self, text: &str) -> Option<usize>;
+    fn test(&self, text: &str) -> bool {
+        self.match_end(text).is_some()
+    }
 }
 
 /// Compile a pattern with the given JavaScript flags, `None` if invalid.

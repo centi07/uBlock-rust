@@ -21,8 +21,6 @@
 
 /******************************************************************************/
 
-import '../lib/regexanalyzer/regex.js';
-
 import * as makeScriptlets from './make-scriptlets.js';
 import * as scripting from './vapi-scripting.js';
 

@@ -35,6 +35,9 @@ use ubo_core::uri;
 struct NativeRegex(regress::Regex);
 
 impl Regex for NativeRegex {
+    fn match_end(&self, text: &str) -> Option<usize> {
+        self.0.find(text).map(|m| text[..m.end()].encode_utf16().count())
+    }
     fn test(&self, text: &str) -> bool {
         self.0.find(text).is_some()
     }

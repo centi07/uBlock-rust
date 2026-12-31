@@ -45,6 +45,11 @@ Ads, "unintrusive" or not, are just the visible portion of the privacy-invading 
 
 ***
 
+> [!NOTE]
+> In this fork, the filtering logic is written in Rust and runs as WebAssembly: see [`rust/README.md`](rust/README.md) for how to build and test it. The links above lead to the original uBO, not to this fork. Build with `make firefox` for Firefox, and `make mv3-chromium` for current versions of Chromium.
+
+***
+
 * [Documentation](#documentation)
 * [Installation](#installation)
   * [Firefox](#firefox)

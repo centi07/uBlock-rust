@@ -87,7 +87,6 @@ cp "$UBO_DIR"/src/js/fa-icons.js "$UBOL_DIR"/js/
 cp "$UBO_DIR"/src/js/i18n.js "$UBOL_DIR"/js/
 cp "$UBO_DIR"/src/js/jsonpath.js "$UBOL_DIR"/js/
 cp "$UBO_DIR"/src/js/redirect-resources.js "$UBOL_DIR"/js/
-cp "$UBO_DIR"/src/js/regex-analyzer.js "$UBOL_DIR"/js/offscreen/
 cp "$UBO_DIR"/src/js/make-scriptlets.js "$UBOL_DIR"/js/offscreen/
 cp "$UBO_DIR"/src/js/make-utils.js "$UBOL_DIR"/js/offscreen/
 cp "$UBO_DIR"/src/js/safe-replace.js "$UBOL_DIR"/js/offscreen/
@@ -103,7 +102,8 @@ cp "$UBO_DIR"/src/js/wasm-loader.js "$UBOL_DIR"/js/
 mkdir -p "$UBOL_DIR"/js/wasm
 cp dist/build/wasm/* "$UBOL_DIR"/js/wasm/
 cp "$UBO_DIR"/src/lib/punycode.js "$UBOL_DIR"/js/
-cp -R "$UBO_DIR"/src/lib/regexanalyzer "$UBOL_DIR"/lib/
+# The parser of selectors in the WebAssembly module is a port of CSSTree
+cp -R "$UBO_DIR"/src/lib/csstree "$UBOL_DIR"/lib/
 
 cp -R "$UBO_DIR/src/img/flags-of-the-world" "$UBOL_DIR"/img
 
@@ -147,13 +147,11 @@ cp platform/mv3/*.mjs "$UBOL_BUILD_DIR"/
 cp platform/mv3/extension/js/ubo-parser.js "$UBOL_BUILD_DIR"/js/
 cp platform/mv3/extension/js/utils.js "$UBOL_BUILD_DIR"/js/
 cp "$UBO_DIR"/src/lib/punycode.js "$UBOL_BUILD_DIR"/js/
-cp -R "$UBO_DIR"/src/lib/regexanalyzer "$UBOL_BUILD_DIR"/js/
 cp "$UBO_DIR"/src/js/publicsuffix.js "$UBOL_BUILD_DIR"/js/
 cp -R "$UBO_DIR"/src/js/resources "$UBOL_BUILD_DIR"/js/
 cp "$UBO_DIR"/src/js/trusted-tokens.js "$UBOL_BUILD_DIR"/js/
 cp -R platform/mv3/scriptlets "$UBOL_BUILD_DIR"/
 cp -R platform/mv3/extension/js/offscreen "$UBOL_BUILD_DIR"/js/
-cp "$UBO_DIR"/src/js/regex-analyzer.js "$UBOL_BUILD_DIR"/js/offscreen/
 cp "$UBO_DIR"/src/js/make-scriptlets.js "$UBOL_BUILD_DIR"/js/offscreen/
 cp "$UBO_DIR"/src/js/make-utils.js "$UBOL_BUILD_DIR"/js/offscreen/
 cp "$UBO_DIR"/src/js/safe-replace.js "$UBOL_BUILD_DIR"/js/offscreen/

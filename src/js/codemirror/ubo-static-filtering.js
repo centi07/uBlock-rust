@@ -23,11 +23,9 @@
 
 /******************************************************************************/
 
-import '../../lib/regexanalyzer/regex.js';
 import * as sfp from '../static-filtering-parser.js';
 import { dom, qs$ } from '../dom.js';
-import { initWasm } from '../wasm-loader.js';
-import { tokenizableStrFromRegex } from '../regex-analyzer.js';
+import { initWasm, tokenizableStrFromRegex } from '../wasm-loader.js';
 
 await initWasm();
 

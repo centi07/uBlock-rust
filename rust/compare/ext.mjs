@@ -119,15 +119,16 @@ globalThis.µb = {
 /******************************************************************************/
 
 const load = name => import(pathToFileURL(path.join(dir, 'js', name)));
-await import(pathToFileURL(path.join(dir, 'lib/regexanalyzer/regex.js')));
+if ( wasmDir === '-' ) {
+    await import(pathToFileURL(path.join(dir, 'lib/regexanalyzer/regex.js')));
+} else {
+    const { initWasm } = await load('wasm-loader.js');
+    await initWasm(fs.readFileSync(path.join(wasmDir, 'ubo_bg.wasm')));
+}
 const { default: publicSuffixList } = await load('publicsuffix.js');
 const { default: punycode } = await import(pathToFileURL(path.join(dir, 'lib/punycode.js')));
 publicSuffixList.parse(fs.readFileSync(pslPath, 'utf8'), punycode.toASCII);
 const { domainFromHostname } = await load('uri-utils.js');
-if ( wasmDir !== '-' ) {
-    const { initWasm } = await load('wasm-loader.js');
-    await initWasm(fs.readFileSync(path.join(wasmDir, 'ubo_bg.wasm')));
-}
 const { redirectEngine } = await load('redirect-engine.js');
 const { builtinScriptlets } = await load('resources/scriptlets.js');
 for ( const { name, aliases } of builtinScriptlets ) {

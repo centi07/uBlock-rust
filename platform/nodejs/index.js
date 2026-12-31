@@ -29,6 +29,10 @@ import {
     CompiledListWriter,
 } from './js/static-filtering-io.js';
 import {
+    StaticNetFilteringEngine as Engine,
+    FilterCompiler,
+} from './js/static-net-filtering.js';
+import {
     TextDecoder,
     TextEncoder,
 } from 'util';
@@ -36,18 +40,12 @@ import {
     dirname,
     resolve
 } from 'path';
-import {
-    domainToASCII,
-    fileURLToPath
-} from 'url';
 
 import { FilteringContext } from './js/filtering-context.js';
 import { LineIterator } from './js/text-utils.js';
-import { createRequire } from 'module';
-import { initWasm } from './js/wasm-loader.js';
-import publicSuffixList from './lib/publicsuffixlist/publicsuffixlist.js';
+import { fileURLToPath } from 'url';
+import publicSuffixList from './js/publicsuffix.js';
 import { readFileSync } from 'fs';
-import snfe from './js/static-net-filtering.js';
 
 /******************************************************************************/
 
@@ -59,35 +57,31 @@ globalThis.TextEncoder = TextEncoder;
 
 /******************************************************************************/
 
+const snfe = new Engine();
+
+// Nothing works until this is done. Returns `false` if this is not possible.
+async function enableWASM() {
+    try {
+        await snfe.init(readFileSync(resolve(__dirname, './js/wasm/ubo_bg.wasm')));
+    } catch (reason) {
+        console.log(reason);
+        return false;
+    }
+    return true;
+}
+
+/******************************************************************************/
+
 function loadJSON(path) {
     return JSON.parse(readFileSync(resolve(__dirname, path), 'utf8'));
 }
 
 /******************************************************************************/
 
-async function enableWASM() {
-    const wasmModuleFetcher = function(path) {
-        const require = createRequire(import.meta.url); // jshint ignore:line
-        const wasm = new Uint8Array(require(`${path}.wasm.json`));
-        return WebAssembly.compile(wasm);
-    };
-    try {
-        const results = await Promise.all([
-            publicSuffixList.enableWASM(wasmModuleFetcher, './lib/publicsuffixlist/wasm/'),
-            snfe.enableWASM(wasmModuleFetcher, './js/wasm/'),
-        ]);
-        return results.every(a => a === true);
-    } catch(reason) {
-        console.log(reason);
-    }
-    return false;
-}
-
-/******************************************************************************/
-
+// The WebAssembly module must be ready
 function pslInit(raw) {
     if ( typeof raw === 'string' && raw.trim() !== '' ) {
-        publicSuffixList.parse(raw, domainToASCII);
+        publicSuffixList.parse(raw);
         return publicSuffixList;
     }
 
@@ -115,7 +109,7 @@ function pslInit(raw) {
         console.error('Unable to populate public suffix list');
         return;
     }
-    publicSuffixList.parse(raw, domainToASCII);
+    publicSuffixList.parse(raw);
     return publicSuffixList;
 }
 
@@ -176,7 +170,7 @@ async function useLists(lists, options = {}) {
         if ( typeof compiled !== 'string' || compiled === '' ) {
             const writer = new CompiledListWriter();
             if ( compiler === null ) {
-                compiler = snfe.createCompiler();
+                compiler = new FilterCompiler();
             }
             compiled = compileList(list, compiler, writer, options);
         }
@@ -244,8 +238,8 @@ class StaticNetFilteringEngine {
         return snfe.toLogData();
     }
 
-    createCompiler(parser) {
-        return snfe.createCompiler(parser);
+    createCompiler() {
+        return new FilterCompiler();
     }
 
     compileList(...args) {
@@ -253,17 +247,19 @@ class StaticNetFilteringEngine {
     }
 
     async serialize() {
-        const data = snfe.serialize();
+        const data = await snfe.toSelfie();
         return s14e.serialize(data, { compress: true });
     }
 
     async deserialize(serialized) {
         const data = s14e.deserialize(serialized);
-        return snfe.unserialize(data);
+        return snfe.fromSelfie(data);
     }
 
     static async create({ noPSL = false } = {}) {
-        await initWasm(readFileSync(resolve(__dirname, './js/wasm/ubo_bg.wasm')));
+        if ( await enableWASM() === false ) {
+            throw new Error('Failed to initialize filtering engine.');
+        }
 
         const instance = new StaticNetFilteringEngine();
 

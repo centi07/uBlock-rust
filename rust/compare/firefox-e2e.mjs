@@ -23,6 +23,11 @@ const port = server.address().port;
 const uuid = '5b1f6d0e-6c1a-4c57-9d6e-0a4b8f2f7a11';
 const o = new firefox.Options().addArguments('-headless').setBinary(`${HOME}/.local/opt/firefox/firefox`)
     .setPreference('network.dns.localDomains', 'www.testsite.com,ib.adnxs.com,cdn.taboola.com,cdn.plainsite.org')
+    // Nothing else can be reached, so that only the lists of the package are used
+    .setPreference('network.proxy.type', 1).setPreference('network.proxy.allow_hijacking_localhost', false)
+    .setPreference('network.proxy.http', '127.0.0.1').setPreference('network.proxy.http_port', 9)
+    .setPreference('network.proxy.ssl', '127.0.0.1').setPreference('network.proxy.ssl_port', 9)
+    .setPreference('network.proxy.no_proxies_on', 'www.testsite.com,ib.adnxs.com,cdn.taboola.com,cdn.plainsite.org')
     .setPreference('dom.security.https_first', false).setPreference('dom.security.https_only_mode', false)
     .setPreference('extensions.webextensions.uuids', JSON.stringify({ 'ublock-rust@localhost': uuid }));
 const d = await new Builder().forBrowser('firefox').setFirefoxOptions(o).setFirefoxService(new firefox.ServiceBuilder().addArguments('--allow-system-access')).build();
@@ -109,12 +114,31 @@ try {
     await d.get(`http://www.testsite.com:${port}/cookie`); await sleep(1500);
     console.log('logger:', (await readLog(`return entries.map(s => JSON.parse(s)).filter(a => a.realm !== 'message').map(a =>
         [ a.realm, a.type, a.url, JSON.stringify(a.filter, (k, v) => k === 'tokenHash' ? undefined : v) ].join(' ')).sort().join('\\n')`)).replaceAll(port, 'PORT'));
+    // Which lists do filters come from
+    console.log('lists:', (await ext('dashboard.html', 800, `return (async ( ) => { const { vAPI } = window.wrappedJSObject ?? window;
+        const send = msg => vAPI.messaging.send('loggerUI', msg);
+        const url = 'http://www.testsite.com:${port}/cookie';
+        const out = [];
+        for ( const rawFilter of [ '||taboola.com^', '||cdn.plainsite.org^$xhr,3p', '||not.in.any.list.example^' ] ) {
+            out.push(await send({ what: 'listsFromNetFilter', rawFilter }));
+        }
+        for ( const rawFilter of [ '##.ad_728x90', '#@#.ad_728x90', '###ok', '##.proc:has-text(hide)', '##^.html-filter', '##^responseheader(set-cookie)', '##+js(set, e2eConstant, true)' ] ) {
+            out.push(await send({ what: 'listsFromCosmeticFilter', url, dochn: 'www.testsite.com', tabhn: 'www.testsite.com', rawFilter }));
+        }
+        return out.map(a => JSON.stringify(a)).join('\\n'); })()`)).replaceAll(port, 'PORT'));
+    // Strict blocking
+    await d.get(`http://cdn.taboola.com:${port}/`).catch(( ) => {});
+    await sleep(1000);
+    console.log('strict-blocked:', decodeURIComponent(await d.getCurrentUrl()).replaceAll(port, 'PORT'));
+    await d.get(`http://www.testsite.com:${port}/`);
+    console.log('rules editor:', await ext('dyna-rules.html', 2000, `return Array.from(document.querySelectorAll('.CodeMirror')).map(a => (a.wrappedJSObject ?? a).CodeMirror.getValue()).join('\\n--\\n')`).then(s => s.replaceAll(port, 'PORT')));
     console.log('DNR rules:', await ext('dashboard.html', 800, `return (async ( ) => { const { vAPI } = window.wrappedJSObject ?? window;
         const s14e = await import('/js/s14e-serializer.js');
         const r = s14e.deserialize(await vAPI.messaging.send('devTools', { what: 'snfeToDNR' }));
         const { ruleset, ...rest } = r.network;
-        const sorted = (k, v) => v instanceof Object && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v;
-        const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(ruleset.map(a => JSON.stringify({ ...a, id: undefined }, sorted)).sort().join()));
+        // The order in which lists are loaded, and so the order of domains, is random
+        const sorted = (k, v) => Array.isArray(v) ? v.slice().sort() : v instanceof Object ? Object.fromEntries(Object.entries(v).sort((a, b) => a[0] < b[0] ? -1 : 1)) : v;
+        const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(ruleset.map(a => JSON.stringify({ ...a, id: undefined, _warning: undefined }, sorted)).sort().join()));
         return [ ruleset.length, new Uint32Array(digest).join('-'), rest.acceptedFilterCount, rest.generichideExclusions.length, r.specificCosmetic?.size, r.scriptlet?.size ].join(' ');
     })()`));
     console.log('picker:', await ext('web_accessible_resources/epicker-ui.html', 1500, `return document.querySelector('.CodeMirror') !== null`));

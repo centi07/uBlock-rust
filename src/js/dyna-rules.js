@@ -25,6 +25,7 @@ import './codemirror/ubo-dynamic-filtering.js';
 import { dom, qs$, qsa$ } from './dom.js';
 import { hostnameFromURI } from './uri-utils.js';
 import { i18n$ } from './i18n.js';
+import { initWasm } from './wasm-loader.js';
 import publicSuffixList from './publicsuffix.js';
 
 /******************************************************************************/
@@ -680,10 +681,13 @@ vAPI.localStorage.getItemAsync('dynaRulesPresentationState').then(details => {
 
 vAPI.messaging.send('dashboard', {
     what: 'getRules',
-}).then(details => {
+}).then(async details => {
     thePanes.orig.original = details.permanentRules;
     thePanes.edit.original = details.sessionRules;
-    publicSuffixList.fromSelfie?.(details.pslSelfie);
+    if ( publicSuffixList.fromSelfie ) {
+        await initWasm();
+        publicSuffixList.fromSelfie(details.pslSelfie);
+    }
     onPresentationChanged(true);
 });
 

@@ -415,6 +415,19 @@ pub fn tokenizable_string(source: &str) -> String {
     chars.into_iter().collect()
 }
 
+/// The longest literal part of a regular expression, preferably one which is
+/// not found in most URLs. Empty if there is none.
+pub fn literal_string(source: &str) -> String {
+    let all = tokenizable_string(source);
+    let mut literals: Vec<&str> = all.split(['\0', '\x01']).filter(|s| !s.is_empty()).collect();
+    if literals.len() > 1 {
+        literals.retain(|s| !matches!(*s, "com" | ".com" | "net" | ".net" | "www" | "www."));
+    }
+    // The first one if many are the longest
+    let longest = literals.into_iter().rev().max_by_key(|s| s.encode_utf16().count());
+    longest.unwrap_or("").to_owned()
+}
+
 /// Whether a regular expression is supported by RE2, i.e. there are no
 /// lookaround assertions.
 pub fn is_re2(source: &str) -> bool {
@@ -462,6 +475,14 @@ pub fn to_header_pattern(source: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn longest_literals() {
+        assert_eq!(literal_string(r"^https?:\/\/www\.ads\d+\.com"), "://www.ads");
+        assert_eq!(literal_string(r"ab\d\.com"), "ab");
+        assert_eq!(literal_string(r"\.com$"), ".com");
+        assert_eq!(literal_string(r"\d+"), "");
+    }
 
     #[test]
     fn literal_strings() {

@@ -21,17 +21,44 @@
 
 /******************************************************************************/
 
+import { SuffixList, wasmReady } from './wasm-loader.js';
+
+/******************************************************************************/
+
+// Browsers without the API need to be provided with the list.
+
 const publicSuffix = globalThis.browser?.publicSuffix;
+
+let list;
+
+const setList = text => {
+    list?.free();
+    list = new SuffixList(text);
+};
 
 export default publicSuffix ? {
     getDomain(hostname) {
         if ( hostname === '' ) { return ''; }
         try {
-            return publicSuffix.getDomain(hostname, { allowUnknownSuffix: true }) ?? ''
+            return publicSuffix.getDomain(hostname, { allowUnknownSuffix: true }) ?? '';
         } catch {
-        };
+        }
         return '';
     },
-} : await import('../lib/publicsuffixlist/publicsuffixlist.js').then(module =>
-    module['default']
-);
+} : {
+    getDomain(hostname) {
+        return list?.getDomain(hostname) ?? '';
+    },
+    parse(text) {
+        setList(text);
+    },
+    toSelfie() {
+        return list?.toText();
+    },
+    fromSelfie(selfie) {
+        if ( typeof selfie !== 'string' || selfie === '' ) { return false; }
+        if ( wasmReady === false ) { return false; }
+        setList(selfie);
+        return true;
+    },
+};

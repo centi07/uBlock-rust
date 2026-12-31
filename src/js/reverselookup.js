@@ -64,7 +64,7 @@ const workerTTL = { min: 1.5 };
 
 const initWorker = function() {
     if ( worker === null ) {
-        worker = new Worker('js/reverselookup-worker.js');
+        worker = new Worker('js/reverselookup-worker.js', { type: 'module' });
         worker.onmessage = onWorkerMessage;
     }
 

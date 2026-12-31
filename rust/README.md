@@ -12,6 +12,8 @@
   which must be the version named in `crates/ubo-wasm/Cargo.toml`
 - `wasm-opt` and `wasm-dis`, from [Binaryen](https://github.com/WebAssembly/binaryen/releases)
 
+`tools/install-wasm-tools.sh` installs the last two in `~/.local/opt`.
+
 `tools/make-wasm.sh` looks for these in `PATH`, then in `~/.cargo/bin`,
 `~/.local/opt/wasm-bindgen` and `~/.local/opt/binaryen/bin`.
 
@@ -20,6 +22,7 @@
 - `make wasm`: build the WebAssembly module in `dist/build/wasm`
 - `make test-rust`: run the tests and the linter
 - `make firefox`: build the extension, including the module
+- `make mv3-chromium`: same for the version which works in current Chromium
 
 `SELFIE_VERSION` in `crates/ubo-core/src/snfe/mod.rs` and in
 `crates/ubo-core/src/ext/mod.rs` must be increased whenever the layout of a
@@ -36,7 +39,23 @@ package of which is created with `tools/make-nodejs.sh`:
 - `rules.mjs`: dynamic rules, and their precedence over static filters
 - `rulesets.mjs`: `declarativeNetRequest` rulesets created out of filter lists
 - `custom.mjs`: rules and scripts for custom filters in the MV3 extension
+- `misc.mjs`: which lists a filter comes from, registrable domains, literals in
+  regexes, LZ4 decompression
 - `firefox-e2e.mjs`, `chrome-e2e.mjs`: the extension in an actual browser
+
+## What is still in JavaScript
+
+Everything which mostly consists of calls to the browser, such as listeners,
+tabs and storage, the user interface, and what runs in web pages. Besides:
+
+- `s14e-serializer.js`: it walks through JavaScript objects, each step of which
+  would be a call from WebAssembly to JavaScript
+- `urlskip.js`, and `uritransform=` in `static-net-filtering.js`: these are
+  nothing but `URL`, `RegExp` and `String.replace()`. The former is also used
+  in a page of the MV3 extension which does not need the filtering engine.
+- `redirect-engine.js`: it stores resources. The one to use is selected in Rust.
+- `uri-utils.js`: called with strings from all over the place, for which
+  crossing the boundary would cost more than what is done with them
 
 ## Differences with the original
 
@@ -48,6 +67,14 @@ version does not have:
 - `.ad:matches-media(print)` loses its selector
 - `*#@#.ad` hides elements instead of being an exception
 - Changing a temporary URL rule can change the permanent one
+
+`misc.mjs` does the same for these, which are about the lists reported in the
+logger:
+
+- Response header filters are not found if there is a dash in the name
+- Regex-based targets with a path lose their first and last characters
+- IPv6 addresses are used as regexes
+- There is no answer if the filter has no alphanumeric character
 
 Those are not patched for `rulesets.mjs` and `custom.mjs`, which report or skip
 the affected filters:

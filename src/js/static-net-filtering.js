@@ -33,7 +33,6 @@ import { urlSkip } from './urlskip.js';
 // Bits which describe the action of a filter, see
 // `rust/crates/ubo-core/src/snfe/consts.rs`
 const ALLOW_REALM = 0b01;
-const IMPORTANT_REALM = 0b10;
 
 // Do not change order. Compiled filter lists rely on this order being
 // consistent across sessions.
@@ -305,7 +304,12 @@ export class StaticNetFilteringEngine {
         if ( this.#engine === undefined ) { return; }
         this.#setRequest(fctxt);
         this.#isBlockImportant = false;
-        const found = this.#engine.matchModifiers(modifierTypeFromName.get(modifierName));
+        return this.#toModifiers(
+            this.#engine.matchModifiers(modifierTypeFromName.get(modifierName))
+        );
+    }
+
+    #toModifiers(found) {
         if ( found.length === 0 ) { return; }
         const out = [];
         for ( let i = 0; i < found.length; i += 4 ) {
@@ -388,21 +392,29 @@ export class StaticNetFilteringEngine {
     }
 
     redirectRequest(redirectEngine, fctxt) {
-        const directives = this.matchAndFetchModifiers(fctxt, 'redirect-rule');
+        if ( this.#engine === undefined ) { return; }
+        this.#setRequest(fctxt);
+        const directives = this.#toModifiers(
+            this.#engine.matchRedirects(token => redirectEngine.hasToken(token))
+        );
         // No directive is the most common occurrence.
         if ( directives === undefined ) { return; }
-        const highest = directives.length - 1;
-        // More than a single directive means more work.
-        if ( highest !== 0 ) {
-            directives.sort((a, b) => compareRedirectRequests(redirectEngine, a, b));
-        }
         // Redirect to highest-ranked directive
-        const directive = directives[highest];
+        const directive = directives.at(-1);
         if ( (directive.bits & ALLOW_REALM) !== 0 ) { return directives; }
-        const { token } = parseRedirectRequestValue(directive);
-        fctxt.redirectURL = redirectEngine.tokenToURL(fctxt, token);
+        directive.cache ??= sfp.parseRedirectValue(directive.value);
+        fctxt.redirectURL = redirectEngine.tokenToURL(fctxt, directive.cache.token);
         if ( fctxt.redirectURL === undefined ) { return; }
         return directives;
+    }
+
+    // Returns the details about the filter which decides whether to block the
+    // navigation to a page, if any.
+    strictBlock(fctxt) {
+        if ( this.#engine === undefined ) { return; }
+        this.#setRequest(fctxt);
+        const data = this.#engine.strictBlock();
+        if ( data !== undefined ) { return new EngineLogData(data); }
     }
 
     transformURL(fctxt, out = []) {
@@ -465,88 +477,16 @@ export class StaticNetFilteringEngine {
         return out;
     }
 
-    // https://github.com/uBlockOrigin/uBlock-issues/issues/1626
-    //   Do not redirect when the number of query parameters does not change.
-
     filterQuery(fctxt, out = []) {
         if ( fctxt.redirectURL !== undefined ) { return; }
-        const directives = this.matchAndFetchModifiers(fctxt, 'removeparam');
-        if ( directives === undefined ) { return; }
-        const url = fctxt.url;
-        const qpos = url.indexOf('?');
-        if ( qpos === -1 ) { return; }
-        let hpos = url.indexOf('#', qpos + 1);
-        if ( hpos === -1 ) { hpos = url.length; }
-        const params = [];
-        const query = url.slice(qpos + 1, hpos);
-        for ( let i = 0; i < query.length; ) {
-            let pos = query.indexOf('&', i);
-            if ( pos === -1 ) { pos = query.length; }
-            const kv = query.slice(i, pos);
-            i = pos + 1;
-            pos = kv.indexOf('=');
-            if ( pos !== -1 ) {
-                params.push(kv.slice(0, pos), kv.slice(pos + 1));
-            } else {
-                params.push(kv, '');
-            }
-        }
-        const beforeParamCount = params.length;
-        for ( const directive of directives ) {
-            if ( params.length === 0 ) { break; }
-            const isException = (directive.bits & ALLOW_REALM) !== 0;
-            if ( isException && directive.value === '' ) {
-                out.push(directive);
-                break;
-            }
-            const { all, bad, name, not, re } = parseQueryPruneValue(directive);
-            if ( bad ) { continue; }
-            if ( all ) {
-                if ( isException === false ) { params.length = 0; }
-                out.push(directive);
-                break;
-            }
-            let filtered = false;
-            let matched = false;
-            let i = params.length;
-            while ( i > 0 ) {
-                i -= 2;
-                if ( name !== undefined ) {
-                    matched = params[i] === name;
-                } else if ( re !== undefined ) {
-                    const key = params[i+0];
-                    const raw = params[i+1];
-                    let value = raw;
-                    try { value = decodeURIComponent(value); }
-                    catch { }
-                    matched = re.test(`${key}=${value}`);
-                }
-                if ( matched === not ) { continue; }
-                if ( isException === false ) {
-                    params.splice(i, 2);
-                }
-                filtered = true;
-            }
-            if ( filtered ) {
-                out.push(directive);
-            }
+        if ( this.#engine === undefined ) { return; }
+        this.#setRequest(fctxt);
+        const directives = this.#toModifiers(this.#engine.filterQuery());
+        if ( directives !== undefined ) {
+            out.push(...directives);
+            fctxt.redirectURL = this.#engine.prunedUrl();
         }
         if ( out.length === 0 ) { return; }
-        if ( params.length !== beforeParamCount ) {
-            fctxt.redirectURL = url.slice(0, qpos);
-            if ( params.length !== 0 ) {
-                const queryParts = [];
-                for ( let i = 0; i < params.length; i += 2 ) {
-                    const key = params[i+0];
-                    const val = params[i+1];
-                    queryParts.push(val !== '' ? `${key}=${val}` : key);
-                }
-                fctxt.redirectURL += '?' + queryParts.join('&');
-            }
-            if ( hpos !== url.length ) {
-                fctxt.redirectURL += url.slice(hpos);
-            }
-        }
         return out;
     }
 
@@ -648,38 +588,5 @@ export class StaticNetFilteringEngine {
 }
 
 const typeIds = new Map();
-
-/******************************************************************************/
-
-function parseRedirectRequestValue(directive) {
-    if ( directive.cache === null ) {
-        directive.cache = sfp.parseRedirectValue(directive.value);
-    }
-    return directive.cache;
-}
-
-function compareRedirectRequests(redirectEngine, a, b) {
-    const { token: atok, priority: aint, bits: abits } =
-        parseRedirectRequestValue(a);
-    if ( redirectEngine.hasToken(atok) === false ) { return -1; }
-    const { token: btok, priority: bint, bits: bbits } =
-        parseRedirectRequestValue(b);
-    if ( redirectEngine.hasToken(btok) === false ) { return 1; }
-    if ( abits !== bbits ) {
-        if ( (abits & IMPORTANT_REALM) !== 0 ) { return 1; }
-        if ( (bbits & IMPORTANT_REALM) !== 0 ) { return -1; }
-        if ( (abits & ALLOW_REALM) !== 0 ) { return -1; }
-        if ( (bbits & ALLOW_REALM) !== 0 ) { return 1; }
-    }
-    return aint - bint;
-}
-
-function parseQueryPruneValue(directive) {
-    if ( directive.cache === null ) {
-        directive.cache =
-            sfp.parseQueryPruneValue(directive.value);
-    }
-    return directive.cache;
-}
 
 /******************************************************************************/

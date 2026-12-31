@@ -29,11 +29,14 @@
 mod dnr;
 mod ext;
 mod parser;
+mod reverse;
 mod rules;
 
-use js_sys::Function;
+use js_sys::{Function, JsString};
 use rules::{call_domain_of, HostRules, UrlRules};
+use ubo_core::psl::PublicSuffixList;
 use ubo_core::regex::Regex;
+use ubo_core::regex_analyzer;
 use ubo_core::rules::{filter_headers, filter_request, Rules};
 use ubo_core::snfe::{type_value, Engine, LogData, Modifier, ModifierType, RequestDetails, Verdict};
 use wasm_bindgen::prelude::*;
@@ -46,11 +49,21 @@ extern "C" {
     fn new(pattern: &str, flags: &str) -> Result<JsRegExp, JsValue>;
     #[wasm_bindgen(method)]
     fn test(this: &JsRegExp, text: &str) -> bool;
+    #[wasm_bindgen(method)]
+    fn exec(this: &JsRegExp, text: &str) -> Option<JsMatch>;
+    type JsMatch;
+    #[wasm_bindgen(method, getter)]
+    fn index(this: &JsMatch) -> usize;
+    #[wasm_bindgen(method, indexing_getter)]
+    fn get(this: &JsMatch, i: u32) -> JsString;
 }
 
 struct HostRegex(JsRegExp);
 
 impl Regex for HostRegex {
+    fn match_end(&self, text: &str) -> Option<usize> {
+        self.0.exec(text).map(|found| found.index() + found.get(0).length() as usize)
+    }
     fn test(&self, text: &str) -> bool {
         self.0.test(text)
     }
@@ -103,6 +116,7 @@ impl Request {
 pub struct NetEngine {
     engine: Engine,
     request: Request,
+    pruned_url: Option<String>,
 }
 
 #[wasm_bindgen]
@@ -111,7 +125,8 @@ impl NetEngine {
     #[wasm_bindgen(constructor)]
     pub fn new(domain_of: Function) -> Self {
         let domain_of = move |hostname: &str| call_domain_of(&domain_of, hostname);
-        Self { engine: Engine::new(compile_regex, Box::new(domain_of)), request: Request::default() }
+        let engine = Engine::new(compile_regex, Box::new(domain_of));
+        Self { engine, request: Request::default(), pruned_url: None }
     }
 
     pub fn reset(&mut self) {
@@ -227,8 +242,41 @@ impl NetEngine {
         let Some(kind) = ModifierType::from_id(modifier_id) else {
             return Vec::new();
         };
-        let found = self.engine.match_modifiers(&self.request.details(), kind);
-        found.iter().flat_map(|m| [m.unit, m.reported, m.token_hash, m.bits]).collect()
+        flatten(&self.engine.match_modifiers(&self.request.details(), kind))
+    }
+
+    /// Same as `matchModifiers()`, for the filters which decide whether to
+    /// redirect. The last one is the one to enforce. `has_token` tells whether
+    /// there is a resource with a given name.
+    #[wasm_bindgen(js_name = matchRedirects)]
+    pub fn match_redirects(&mut self, has_token: &Function) -> Vec<u32> {
+        let has_token = |token: &str| {
+            has_token.call1(&JsValue::NULL, &token.into()).is_ok_and(|v| v.is_truthy())
+        };
+        flatten(&self.engine.redirects(&self.request.details(), &has_token))
+    }
+
+    /// Same as `matchModifiers()`, for the filters which remove parameters
+    /// from the URL. See also `prunedUrl()`.
+    #[wasm_bindgen(js_name = filterQuery)]
+    pub fn filter_query(&mut self) -> Vec<u32> {
+        let pruned = self.engine.filter_query(&self.request.details());
+        self.pruned_url = pruned.url;
+        flatten(&pruned.applied)
+    }
+
+    /// The URL without the parameters removed by the last `filterQuery()`,
+    /// `undefined` if none were removed.
+    #[wasm_bindgen(js_name = prunedUrl)]
+    pub fn pruned_url(&mut self) -> Option<String> {
+        self.pruned_url.take()
+    }
+
+    /// Details, as in `logData()`, about the filter which decides whether to
+    /// block the navigation to a page.
+    #[wasm_bindgen(js_name = strictBlock)]
+    pub fn strict_block(&mut self) -> Option<Vec<JsValue>> {
+        self.engine.strict_block(&self.request.details()).map(log_to_js)
     }
 
     #[wasm_bindgen(js_name = modifierValue)]
@@ -250,6 +298,10 @@ impl NetEngine {
     }
 }
 
+fn flatten(modifiers: &[Modifier]) -> Vec<u32> {
+    modifiers.iter().flat_map(|m| [m.unit, m.reported, m.token_hash, m.bits]).collect()
+}
+
 fn to_pairs(flat: Vec<String>) -> Vec<(String, String)> {
     let mut flat = flat.into_iter();
     std::iter::from_fn(|| Some((flat.next()?, flat.next()?))).collect()
@@ -257,4 +309,45 @@ fn to_pairs(flat: Vec<String>) -> Vec<(String, String)> {
 
 fn log_to_js(data: LogData) -> Vec<JsValue> {
     vec![data.result.into(), data.raw.into(), data.regex.into(), data.token_hash.into(), data.reason.into()]
+}
+
+/// The longest literal part of a regular expression.
+#[wasm_bindgen(js_name = literalStrFromRegex)]
+pub fn literal_str_from_regex(source: &str) -> String {
+    regex_analyzer::literal_string(source)
+}
+
+/// See `regex_analyzer::tokenizable_string()`.
+#[wasm_bindgen(js_name = tokenizableStrFromRegex)]
+pub fn tokenizable_str_from_regex(source: &str) -> String {
+    regex_analyzer::tokenizable_string(source)
+}
+
+/// Decompress what older versions saved to cloud storage.
+#[wasm_bindgen(js_name = decodeLz4)]
+pub fn decode_lz4(data: &[u8]) -> Option<Vec<u8>> {
+    ubo_core::lz4::decode(data)
+}
+
+/// Used where the browser has no such list on its own.
+#[wasm_bindgen(js_name = SuffixList)]
+pub struct SuffixList(PublicSuffixList);
+
+#[wasm_bindgen(js_class = SuffixList)]
+impl SuffixList {
+    #[wasm_bindgen(constructor)]
+    pub fn new(text: &str) -> Self {
+        Self(PublicSuffixList::parse(text))
+    }
+
+    /// Registrable domain of a hostname, empty if there is none.
+    #[wasm_bindgen(js_name = getDomain)]
+    pub fn domain(&self, hostname: &str) -> String {
+        self.0.domain(&hostname.to_lowercase()).to_owned()
+    }
+
+    #[wasm_bindgen(js_name = toText)]
+    pub fn to_text(&self) -> String {
+        self.0.to_text()
+    }
 }

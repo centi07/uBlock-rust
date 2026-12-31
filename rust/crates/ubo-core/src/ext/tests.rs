@@ -28,12 +28,12 @@ use crate::sfp::{Host, Parser, ParserOptions};
 struct Literal(String);
 
 impl Regex for Literal {
-    fn test(&self, text: &str) -> bool {
+    fn match_end(&self, text: &str) -> Option<usize> {
         let s = self.0.replace('\\', "");
         match (s.strip_prefix('^'), s.strip_suffix('$')) {
-            (Some(s), _) => text.starts_with(s),
-            (_, Some(s)) => text.ends_with(s),
-            _ => text.contains(&s),
+            (Some(s), _) => text.starts_with(s).then_some(s.len()),
+            (_, Some(s)) => text.ends_with(s).then_some(text.len()),
+            _ => text.find(&s).map(|i| i + s.len()),
         }
     }
 }

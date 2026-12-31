@@ -19,14 +19,16 @@
     Home: https://github.com/gorhill/uBlock
 */
 
-import './lib/regexanalyzer/regex.js';
-
 import * as makeScriptlets from './js/offscreen/make-scriptlets.js';
 
 import {
     expandRemoveparamsRules,
     minimizeRuleset,
 } from './js/ubo-parser.js';
+import {
+    initWasm,
+    literalStrFromRegex,
+} from './js/wasm-loader.js';
 
 import { builtinScriptlets } from './js/resources/scriptlets.js';
 import { dnrRulesetFromRawLists } from './js/static-dnr-filtering.js';
@@ -34,8 +36,6 @@ import { execSync } from 'node:child_process';
 import { fetchList } from './js/offscreen/fetch-list.js';
 import fs from 'fs/promises';
 import { hostnameCompare } from './js/offscreen/make-utils.js';
-import { initWasm } from './js/wasm-loader.js';
-import { literalStrFromRegex } from './js/offscreen/regex-analyzer.js';
 import { makeCosmeticScripts } from './js/offscreen/make-cosmetic-filters.js';
 import path from 'path';
 import process from 'process';

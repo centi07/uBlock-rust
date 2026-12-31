@@ -92,6 +92,24 @@ impl PublicSuffixList {
         node.flags |= if exception { IS_SUFFIX | IS_EXCEPTION } else { IS_SUFFIX };
     }
 
+    /// All the rules, in a form which is faster to parse than the original.
+    pub fn to_text(&self) -> String {
+        fn write(node: &Node, parent: &str, out: &mut String) {
+            for child in &node.children {
+                let label = String::from_utf8_lossy(&child.label);
+                let rule = if parent.is_empty() { label.into_owned() } else { format!("{label}.{parent}") };
+                if child.flags & IS_SUFFIX != 0 {
+                    let prefix = if child.flags & IS_EXCEPTION != 0 { "!" } else { "" };
+                    out.extend([prefix, &rule, "\n"]);
+                }
+                write(child, &rule, out);
+            }
+        }
+        let mut out = String::new();
+        write(&self.root, "", &mut out);
+        out
+    }
+
     fn find(&self, hostname: &str) -> Option<Match> {
         let bytes = &hostname.as_bytes()[..hostname.len().min(255)];
         if bytes.is_empty() || bytes[0] == b'.' {
@@ -176,5 +194,8 @@ mod tests {
         assert!(psl.contains_suffix("co.uk"));
         assert!(!psl.contains_suffix("unknown"));
         assert_eq!(psl.public_suffix("a.b.co.uk"), "co.uk");
+        let text = psl.to_text();
+        assert_eq!(text.lines().count(), 7);
+        assert_eq!(PublicSuffixList::parse(&text).to_text(), text);
     }
 }

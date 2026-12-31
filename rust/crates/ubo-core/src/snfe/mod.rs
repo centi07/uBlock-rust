@@ -21,6 +21,7 @@
 
 //! Static network filtering engine, see `src/js/static-net-filtering.js`.
 
+mod apply;
 pub mod compiler;
 pub(crate) mod consts;
 mod header;
@@ -28,16 +29,18 @@ mod log;
 mod request;
 mod unit;
 
+pub use apply::Pruned;
 pub use consts::{type_value, ModifierType, MAX_TOKEN_LENGTH, METHOD_NAMES};
 pub use log::LogData;
 pub use request::RequestDetails;
 
 use crate::list::section;
+use apply::ParamMatcher;
 use consts::*;
 use log::LogBuilder;
 use request::{KnownTokens, Request};
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
 use unit::{Scheme, Snapshot, State, Store, Unit, UnitId};
 
 /// Token hashes and category bits need little mixing.
@@ -102,8 +105,11 @@ pub struct Engine {
     buckets: IntMap<IntMap<UnitId>>,
     known_tokens: KnownTokens,
     to_optimize: Vec<(u32, u32)>,
-    good: Vec<String>,
-    good_set: HashSet<String>,
+    /// Filters to add, one per line
+    good: String,
+    /// Hashes of the above, so as to discard duplicates
+    good_hashes: HashSet<u64>,
+    hasher: RandomState,
     bad: HashSet<String>,
     pub accepted_count: usize,
     pub discarded_count: usize,
@@ -112,6 +118,8 @@ pub struct Engine {
     state: State,
     /// Category bits, token hash and unit of the last match
     last: Option<(u32, u32, UnitId)>,
+    /// Parsed values of `removeparam=` filters, by unit
+    param_matchers: IntMap<ParamMatcher>,
 }
 
 impl Engine {
@@ -121,8 +129,9 @@ impl Engine {
             buckets: IntMap::default(),
             known_tokens: KnownTokens::default(),
             to_optimize: Vec::new(),
-            good: Vec::new(),
-            good_set: HashSet::new(),
+            good: String::new(),
+            good_hashes: HashSet::new(),
+            hasher: RandomState::new(),
             bad: HashSet::new(),
             accepted_count: 0,
             discarded_count: 0,
@@ -130,6 +139,7 @@ impl Engine {
             request: Request::default(),
             state: State::default(),
             last: None,
+            param_matchers: IntMap::default(),
         }
     }
 
@@ -139,13 +149,14 @@ impl Engine {
         self.known_tokens = KnownTokens::default();
         self.to_optimize.clear();
         self.good.clear();
-        self.good_set.clear();
+        self.good_hashes.clear();
         self.bad.clear();
         self.accepted_count = 0;
         self.discarded_count = 0;
         self.request_header_hostnames.clear();
         self.request.invalidate_tokens();
         self.last = None;
+        self.param_matchers.clear();
     }
 
     pub fn filter_count(&self) -> usize {
@@ -157,8 +168,9 @@ impl Engine {
     pub fn add_compiled(&mut self, compiled: &str) {
         for line in section(compiled, "NETWORK_FILTERS:GOOD") {
             self.accepted_count += 1;
-            if self.good_set.insert(line.to_owned()) {
-                self.good.push(line.to_owned());
+            if self.good_hashes.insert(self.hasher.hash_one(line)) {
+                self.good.push_str(line);
+                self.good.push('\n');
             } else {
                 self.discarded_count += 1;
             }
@@ -170,9 +182,9 @@ impl Engine {
     }
 
     pub fn freeze(&mut self) {
-        self.good_set = HashSet::new();
-        for line in std::mem::take(&mut self.good) {
-            if self.bad.contains(&line) || self.add_line(&line).is_none() {
+        self.good_hashes = HashSet::new();
+        for line in std::mem::take(&mut self.good).lines() {
+            if self.bad.contains(line) || self.add_line(line).is_none() {
                 self.discarded_count += 1;
             }
         }

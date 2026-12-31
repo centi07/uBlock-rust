@@ -34,14 +34,14 @@ const isRust = version === 'rust';
 const load = async name => import(pathToFileURL(resolve(dir, name)));
 
 globalThis.vAPI = undefined;
-await load('lib/regexanalyzer/regex.js');
-const { default: publicSuffixList } = await load('js/publicsuffix.js');
-const { default: punycode } = await load('lib/punycode.js');
-publicSuffixList.parse(readFileSync(pslPath, 'utf8'), punycode.toASCII);
+if ( isRust === false ) { await load('lib/regexanalyzer/regex.js'); }
 const wasm = isRust ? readFileSync(resolve(dir, 'js/wasm/ubo_bg.wasm')) : undefined;
 const flags = await load('js/static-net-filtering.js');
 const snfe = new flags.StaticNetFilteringEngine();
 if ( isRust ) { await snfe.init(wasm); }
+const { default: publicSuffixList } = await load('js/publicsuffix.js');
+const { default: punycode } = await load('lib/punycode.js');
+publicSuffixList.parse(readFileSync(pslPath, 'utf8'), punycode.toASCII);
 const { default: HostRules } = await load('js/dynamic-net-filtering.js');
 const { default: URLRules } = await load('js/url-net-filtering.js');
 if ( isRust === false ) {

@@ -390,11 +390,6 @@ export const preparserIfTokens = new Set([
 
 /******************************************************************************/
 
-const escapeForRegex = s =>
-    s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/******************************************************************************/
-
 class AstWalker {
     constructor(parser, from = 0) {
         this.parser = parser;
@@ -904,85 +899,6 @@ export function parseRedirectValue(arg) {
         token = token.slice(0, match.index);
     }
     return { token, priority, asDataURI };
-}
-
-export function parseQueryPruneValue(arg) {
-    let s = arg.trim();
-    if ( s === '' ) { return { all: true }; }
-    const out = { };
-    out.not = s.charCodeAt(0) === 0x7E /* '~' */;
-    if ( out.not ) {
-        s = s.slice(1);
-    }
-    const match = /^\/(.+)\/(i)?$/.exec(s);
-    if ( match !== null ) {
-        try {
-            out.re = new RegExp(match[1], match[2] || '');
-        }
-        catch {
-            out.bad = true;
-        }
-        return out;
-    }
-    // TODO: remove once no longer used in filter lists
-    if ( s.startsWith('|') ) {
-        try {
-            out.re = new RegExp('^' + s.slice(1), 'i');
-        } catch {
-            out.bad = true;
-        }
-        return out;
-    }
-    // Multiple values not supported (because very inefficient)
-    if ( s.includes('|') ) {
-        out.bad = true;
-        return out;
-    }
-    out.name = s;
-    return out;
-}
-
-export function parseHeaderValue(arg) {
-    let s = arg.trim();
-    const out = { };
-    let pos = s.indexOf(':');
-    if ( pos === -1 ) { pos = s.length; }
-    out.name = s.slice(0, pos).toLowerCase();
-    out.bad = out.name === '';
-    s = s.slice(pos + 1);
-    out.not = s.charCodeAt(0) === 0x7E /* '~' */;
-    if ( out.not ) { s = s.slice(1); }
-    out.value = s;
-    if ( s === '' ) { return out; }
-    const match = /^\/(.+)\/(i)?$/.exec(s);
-    out.isRegex = match !== null;
-    if ( out.isRegex ) {
-        out.reStr = match[1];
-        out.reFlags = match[2] || '';
-        try { new RegExp(out.reStr, out.reFlags); }
-        catch { out.bad = true; }
-        return out;
-    }
-    out.reFlags = 'i';
-    if ( /[*?]/.test(s) === false ) {
-        out.reStr = escapeForRegex(s);
-        return out;
-    }
-    const reConstruct = /(?<!\\)[*?]/g;
-    const reParts = [];
-    let beg = 0;
-    for (;;) {
-        const match = reConstruct.exec(s);
-        if ( match === null ) { break; }
-        reParts.push(
-            escapeForRegex(s.slice(beg, match.index)),
-            match[0] === '*' ? '.*' : '.?',
-        );
-        beg = reConstruct.lastIndex;
-    }
-    reParts.push(escapeForRegex(s.slice(beg)));
-    out.reStr = reParts.join('');
-    return out;
 }
 
 // https://adguard.com/kb/general/ad-filtering/create-own-filters/#replace-modifier

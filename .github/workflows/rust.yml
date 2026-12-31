@@ -1,0 +1,39 @@
+name: Rust
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - 'rust/**'
+      - 'tools/make-wasm.sh'
+      - 'tools/install-wasm-tools.sh'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'tools/make-wasm.sh'
+      - 'tools/install-wasm-tools.sh'
+      - '.github/workflows/rust.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and build filtering engine
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup default stable
+          tools/install-wasm-tools.sh
+      - name: Test
+        run: make test-rust
+      - name: Build
+        run: make wasm

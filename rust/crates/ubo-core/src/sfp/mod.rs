@@ -51,8 +51,8 @@ impl Host {
     pub(crate) fn permissive() -> Self {
         struct Never;
         impl crate::regex::Regex for Never {
-            fn test(&self, _: &str) -> bool {
-                false
+            fn match_end(&self, _: &str) -> Option<usize> {
+                None
             }
         }
         Self {

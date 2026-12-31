@@ -8,7 +8,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [profile.release]
-opt-level = 3
+# Not slower than 3, and smaller
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "abort"

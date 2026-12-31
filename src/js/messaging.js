@@ -24,6 +24,10 @@ import * as s14e from './s14e-serializer.js';
 import * as sfp from './static-filtering-parser.js';
 
 import {
+    decodeLz4,
+    initWasm,
+} from './wasm-loader.js';
+import {
     domainFromHostname,
     domainFromURI,
     hostnameFromURI,
@@ -45,7 +49,6 @@ import { filteringBehaviorChanged } from './broadcast.js';
 import { getTrustedTokens } from './trusted-tokens.js';
 import htmlFilteringEngine from './html-filtering.js';
 import { i18n$ } from './i18n.js';
-import { initWasm } from './wasm-loader.js';
 import io from './assets.js';
 import logger from './logger.js';
 import publicSuffixList from './publicsuffix.js';
@@ -872,8 +875,11 @@ async function onMessage(request) {
                 return s14e.deserializeAsync(encoded, { thread: true });
             }
             // Legacy decoding: needs to be kept around for the foreseeable future.
-            const { lz4Codec } = await import('./lz4.js');
-            return lz4Codec.decode(encoded, fromBase64);
+            const data = await fromBase64(encoded);
+            if ( data instanceof Uint8Array === false ) { return data; }
+            await initWasm();
+            const decoded = decodeLz4(data);
+            return decoded ? new TextDecoder().decode(decoded) : data;
         };
         return vAPI.cloud.pull(request);
 

@@ -39,7 +39,6 @@ import { hostnameFromURI } from './uri-utils.js';
 import io from './assets.js';
 import logger from './logger.js';
 import publicSuffixList from './publicsuffix.js';
-import punycode from '../lib/punycode.js';
 import { redirectEngine } from './redirect-engine.js';
 import staticExtFilteringEngine from './static-ext-filtering.js';
 import { staticFilteringReverseLookup } from './reverselookup.js';
@@ -1185,7 +1184,7 @@ onBroadcast(msg => {
 µb.compilePublicSuffixList = function(content) {
     const psl = publicSuffixList;
     if ( Boolean(psl.parse) === false ) { return; }
-    psl.parse(content, punycode.toASCII);
+    psl.parse(content);
     ubolog(`Loaded PSL from ${this.pslAssetKey}`);
     return io.toCache(`selfie/${this.pslAssetKey}`, psl.toSelfie());
 };

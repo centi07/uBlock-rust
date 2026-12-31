@@ -32,11 +32,12 @@ const [ dir, listPath, size, max ] = process.argv.slice(2);
 const load = async name => import(pathToFileURL(resolve(dir, name)));
 
 globalThis.vAPI = undefined;
-await load('lib/regexanalyzer/regex.js');
 const wasmPath = resolve(dir, 'js/wasm/ubo_bg.wasm');
 if ( existsSync(wasmPath) ) {
     const { initWasm } = await load('js/wasm-loader.js');
     await initWasm(readFileSync(wasmPath));
+} else {
+    await load('lib/regexanalyzer/regex.js');
 }
 const { dnrRulesetFromRawLists } = await load('js/static-dnr-filtering.js');
 const { default: resources } = await load('js/redirect-resources.js');

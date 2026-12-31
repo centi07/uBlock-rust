@@ -258,12 +258,15 @@ struct HighGeneric {
     selectors: IndexSet<String>,
     /// All of the above, ready to be injected
     css: String,
+    /// Same as above without the given exceptions. These are the same for most
+    /// sites.
+    last: (Vec<String>, String),
 }
 
 impl HighGeneric {
     fn new(selectors: IndexSet<String>) -> Self {
         let css = Self::join(selectors.iter());
-        Self { selectors, css }
+        Self { selectors, css, last: Default::default() }
     }
 
     fn join<'a>(selectors: impl Iterator<Item = &'a String>) -> String {
@@ -271,16 +274,20 @@ impl HighGeneric {
     }
 
     /// Append the rule to inject, after removal of the exceptions.
-    fn add_css(&self, exceptions: &IndexSet<&str>, css: &mut Vec<String>, excepted: &mut Vec<String>) {
+    fn add_css(&mut self, exceptions: &IndexSet<&str>, css: &mut Vec<String>, excepted: &mut Vec<String>) {
         let found: IndexSet<&str> = exceptions.iter().filter(|s| self.selectors.contains(**s)).copied().collect();
         let selectors = if found.is_empty() {
-            self.css.clone()
+            &self.css
         } else {
-            Self::join(self.selectors.iter().filter(|s| !found.contains(s.as_str())))
+            if !found.iter().eq(&self.last.0) {
+                let selectors = Self::join(self.selectors.iter().filter(|s| !found.contains(s.as_str())));
+                self.last = (found.iter().map(|&s| s.to_owned()).collect(), selectors);
+            }
+            &self.last.1
         };
         excepted.extend(found.iter().map(|&s| s.to_owned()));
         if !selectors.is_empty() {
-            css.push(selectors + HIDE);
+            css.push([selectors, HIDE].concat());
         }
     }
 }
@@ -465,7 +472,7 @@ impl Cosmetic {
         }
 
         if !options.no_generic {
-            for high in [&self.high_simple, &self.high_complex] {
+            for high in [&mut self.high_simple, &mut self.high_complex] {
                 high.add_css(&exceptions, &mut css, &mut out.excepted_filters);
             }
         }

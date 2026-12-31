@@ -43,11 +43,12 @@ globalThis.browser = { runtime: { sendMessage: async msg =>
     msg.what === 'compileFilters:getResourceTypes' ? resourceTypes : undefined
 } };
 
-await load('lib/regexanalyzer/regex.js');
 const wasmPath = resolve(dir, 'js/wasm/ubo_bg.wasm');
 if ( existsSync(wasmPath) ) {
     const { initWasm } = await load('js/wasm-loader.js');
     await initWasm(readFileSync(wasmPath));
+} else {
+    await load('lib/regexanalyzer/regex.js');
 }
 const uboParser = await load('js/ubo-parser.js');
 const compile = uboParser.compileCustomFilters ??

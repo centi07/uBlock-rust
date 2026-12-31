@@ -20,7 +20,7 @@
 */
 
 import { hostnameCompare, isHnRegexOrPath } from './make-utils.js';
-import { literalStrFromRegex } from './regex-analyzer.js';
+import { literalStrFromRegex } from './wasm-loader.js';
 import { safeReplace } from './safe-replace.js';
 
 /******************************************************************************/

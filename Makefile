@@ -40,7 +40,7 @@ dist/build/uBlock0.chromium: tools/make-chromium.sh $(sources) $(platform) $(ass
 # Build the extension for Chromium.
 chromium: dist/build/uBlock0.chromium
 
-dist/build/uBlock0.opera: tools/make-opera.sh $(sources) $(platform) $(assets)
+dist/build/uBlock0.opera: tools/make-opera.sh $(sources) $(platform) $(assets) dist/build/wasm/ubo_bg.wasm
 	tools/make-opera.sh
 
 # Build the extension for Opera.
@@ -52,7 +52,7 @@ dist/build/uBlock0.firefox: tools/make-firefox.sh $(sources) $(platform) $(asset
 # Build the extension for Firefox.
 firefox: dist/build/uBlock0.firefox
 
-dist/build/uBlock0.npm: tools/make-nodejs.sh $(sources) $(platform) $(assets)
+dist/build/uBlock0.npm: tools/make-nodejs.sh $(sources) $(platform) $(assets) dist/build/wasm/ubo_bg.wasm
 	tools/make-npm.sh
 
 npm: dist/build/uBlock0.npm
@@ -66,7 +66,7 @@ init: node_modules
 lint: init
 	npm run lint
 
-dist/build/uBlock0.dig: tools/make-nodejs.sh $(sources) $(platform) $(assets)
+dist/build/uBlock0.dig: tools/make-nodejs.sh $(sources) $(platform) $(assets) dist/build/wasm/ubo_bg.wasm
 	tools/make-dig.sh
 
 dig: dist/build/uBlock0.dig

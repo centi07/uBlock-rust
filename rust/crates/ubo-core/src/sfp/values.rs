@@ -38,6 +38,14 @@ pub fn redirect_token(value: &str) -> &str {
     without_sign.strip_suffix(':').unwrap_or(token)
 }
 
+/// The integer after the name of the resource, 0 if there is none.
+pub fn redirect_priority(value: &str) -> i64 {
+    let value = trim(value);
+    let end = value.strip_prefix('%').unwrap_or(value).strip_prefix(redirect_token(value));
+    // Can only fail for lack of digits
+    end.and_then(|s| s.strip_prefix(':')).map_or(0, |s| s.parse().unwrap_or(0))
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HeaderValue {
     pub name: String,
@@ -143,6 +151,7 @@ mod tests {
         assert_eq!(redirect_token(" noop.js:-10 "), "noop.js");
         assert_eq!(redirect_token("%a:b:1"), "a:b");
         assert_eq!(redirect_token("noop-1"), "noop-1");
+        assert_eq!([" noop.js:-10 ", "%a:b:1", "noop-1", "a:"].map(redirect_priority), [-10, 1, 0, 0]);
     }
 
     #[test]
