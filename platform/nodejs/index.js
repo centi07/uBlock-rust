@@ -44,6 +44,7 @@ import {
 import { FilteringContext } from './js/filtering-context.js';
 import { LineIterator } from './js/text-utils.js';
 import { createRequire } from 'module';
+import { initWasm } from './js/wasm-loader.js';
 import publicSuffixList from './lib/publicsuffixlist/publicsuffixlist.js';
 import { readFileSync } from 'fs';
 import snfe from './js/static-net-filtering.js';
@@ -262,6 +263,8 @@ class StaticNetFilteringEngine {
     }
 
     static async create({ noPSL = false } = {}) {
+        await initWasm(readFileSync(resolve(__dirname, './js/wasm/ubo_bg.wasm')));
+
         const instance = new StaticNetFilteringEngine();
 
         if ( noPSL !== true && !pslInit() ) {

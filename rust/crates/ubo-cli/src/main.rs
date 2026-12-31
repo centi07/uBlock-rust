@@ -27,6 +27,8 @@ use std::rc::Rc;
 use std::time::Instant;
 use ubo_core::psl::PublicSuffixList;
 use ubo_core::regex::Regex;
+use ubo_core::sfp::{Host, Parser, ParserOptions};
+use ubo_core::snfe::compiler::{self, Section};
 use ubo_core::snfe::{type_value, Engine, ModifierType, RequestDetails, METHOD_NAMES};
 use ubo_core::uri;
 
@@ -39,9 +41,24 @@ impl Regex for NativeRegex {
 }
 
 fn compile_regex(source: &str, flags: &str) -> Option<Box<dyn Regex>> {
+    // Unknown flags are ignored by the crate, while these are errors in JS.
+    let is_valid = |(i, c): (usize, char)| "dgimsuvy".contains(c) && !flags[..i].contains(c);
+    if !flags.char_indices().all(is_valid) || flags.contains('u') && flags.contains('v') {
+        return None;
+    }
     let re = regress::Regex::with_flags(source, flags).ok()?;
     Some(Box::new(NativeRegex(re)))
 }
+
+fn normalize_hostname(s: &str) -> Option<String> {
+    // Not a separator in this context
+    if s.contains(':') && !s.starts_with('[') {
+        return None;
+    }
+    url::Host::parse(s).ok().map(|host| host.to_string())
+}
+
+const HOST: Host = Host { compile_regex, normalize_hostname, is_valid_xpath: |_| true };
 
 const MODIFIERS: [&str; 7] =
     ["redirect-rule", "removeparam", "csp", "permissions", "uritransform", "replace", "urlskip"];
@@ -87,8 +104,47 @@ fn main() -> io::Result<()> {
                 writeln!(out, "{}", evaluate(&mut engine, &psl, request))?;
             }
         }
+        ["parse", mode] => {
+            let trusted = mode != "untrusted";
+            let options = ParserOptions {
+                interactive: mode == "interactive",
+                trusted_source: trusted,
+                trusted_tokens: (!trusted).then(|| ["noop.js", "trusted-set.js", "trusted-set"].map(String::from).into()),
+                native_css_has: mode != "interactive",
+                can_filter_response_body: trusted,
+                ..Default::default()
+            };
+            let mut parser = Parser::new(HOST, options);
+            let start = Instant::now();
+            for line in input.lines() {
+                parser.parse(line);
+                writeln!(out, "{}", describe(&parser))?;
+            }
+            eprintln!("parse: {:?}", start.elapsed());
+        }
+        ["compile"] => {
+            let options = ParserOptions { trusted_source: true, ..Default::default() };
+            let mut parser = Parser::new(HOST, options);
+            let mut sections = [(Section::Good, "GOOD"), (Section::Bad, "BAD"), (Section::RequestHeader, "REQUESTHEADER")]
+                .map(|(section, name)| (section, name, Vec::new()));
+            let start = Instant::now();
+            for line in input.lines() {
+                parser.parse(line);
+                if !parser.ast.is_network_filter() {
+                    continue;
+                }
+                for (section, line) in compiler::compile(&parser, false).into_iter().flatten() {
+                    sections.iter_mut().filter(|s| s.0 == section).for_each(|s| s.2.push(line.clone()));
+                }
+            }
+            eprintln!("compile: {:?}", start.elapsed());
+            for (_, name, lines) in sections.iter().filter(|s| !s.2.is_empty()) {
+                let content = lines.join("\n");
+                writeln!(out, "#block-start-NETWORK_FILTERS:{name}\n{content}\n#block-end-NETWORK_FILTERS:{name}")?;
+            }
+        }
         _ => {
-            eprintln!("usage: ubo-cli uri <psl> < urls\n       ubo-cli match <psl> <compiled> optimize|raw|selfie < requests");
+            eprintln!("usage: ubo-cli uri <psl> < urls\n       ubo-cli match <psl> <compiled> optimize|raw|selfie < requests\n       ubo-cli compile < list\n       ubo-cli parse trusted|untrusted|interactive < list");
             std::process::exit(2);
         }
     }
@@ -140,4 +196,38 @@ fn evaluate(engine: &mut Engine, psl: &PublicSuffixList, request: &Value) -> Val
         result.push(json!(logs));
     }
     Value::Array(result)
+}
+
+/// Syntax tree along with the compiled filter, if any.
+fn describe(parser: &Parser) -> Value {
+    let ast = &parser.ast;
+    let nodes = ast.export_nodes();
+    let mut tree = Vec::new();
+    // Skip the first node, which stands for the absence of node.
+    let mut stack = vec![(7, 0)];
+    while let Some((id, depth)) = stack.pop() {
+        if id == 0 {
+            continue;
+        }
+        let [right, kind, down, beg, end, flags, transform] = nodes[id..id + 7] else {
+            unreachable!()
+        };
+        let text = (transform != 0).then(|| ast.transforms()[transform as usize].as_str());
+        tree.push(json!([depth, kind, beg, end, flags, text]));
+        stack.extend([(right as usize, depth), (down as usize, depth + 1)]);
+    }
+    let mut out = json!([ast.kind, ast.flavor, ast.flags, ast.error, tree]);
+    let result = out.as_array_mut().expect("an array");
+    if ast.is_network_filter() {
+        for to_dnr in [false, true] {
+            let compiled = compiler::compile(parser, to_dnr);
+            result.push(match compiled {
+                Ok(lines) => lines.into_iter().map(|(section, line)| json!([format!("{section:?}"), line])).collect(),
+                Err(error) => json!(format!("{error:?}")),
+            });
+        }
+    } else if ast.kind == 4 {
+        result.push(json!([ast.result.exception, ast.result.raw, ast.result.compiled, ast.result.error]));
+    }
+    out
 }

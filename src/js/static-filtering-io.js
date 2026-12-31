@@ -47,6 +47,10 @@ class CompiledListWriter {
             this.block.push(serialize(args));
         }
     }
+    // One or more lines already serialized
+    pushSerialized(lines) {
+        this.block.push(...lines.split('\n'));
+    }
     last() {
         if ( Array.isArray(this.block) && this.block.length !== 0 ) {
             return this.block[this.block.length - 1];

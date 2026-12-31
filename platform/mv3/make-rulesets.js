@@ -37,6 +37,7 @@ import { execSync } from 'node:child_process';
 import { fetchList } from './js/offscreen/fetch-list.js';
 import fs from 'fs/promises';
 import { hostnameCompare } from './js/offscreen/make-utils.js';
+import { initWasm } from './js/wasm-loader.js';
 import { literalStrFromRegex } from './js/offscreen/regex-analyzer.js';
 import { makeCosmeticScripts } from './js/offscreen/make-cosmetic-filters.js';
 import path from 'path';
@@ -1180,6 +1181,7 @@ async function rulesetFromURLs(assetDetails) {
 /******************************************************************************/
 
 async function main() {
+    await initWasm(await fs.readFile('./js/wasm/ubo_bg.wasm'));
     makeScriptlets.init(builtinScriptlets);
     // Import scriptlets from web-accessible-resources
     {

@@ -59,12 +59,34 @@ try {
     console.log('cosmetic:', await d.executeScript(`return ['ad','ok'].map(id=>id+'='+getComputedStyle(document.getElementById(id)).display)`));
     console.log('support:', (await ext('support.html', 2500, `return document.querySelector('.CodeMirror')?.wrappedJSObject?.CodeMirror?.getValue() ?? document.querySelector('.CodeMirror')?.innerText ?? document.body.innerText`))?.slice(0, 1200));
     console.log('popup:', await ext('popup-fenix.html', 1500, `return document.body.className.slice(0,160)+' | '+(document.querySelector('#version')?.textContent||'')`));
+    // Editor, then filters compiled by the background page
+    console.log('editor:', await ext('1p-filters.html', 1500, `return new Promise(resolve => {
+        const el = document.querySelector('.CodeMirror'), cm = (el.wrappedJSObject ?? el).CodeMirror;
+        cm.setValue(${JSON.stringify([
+            '||cdn.plainsite.org^$xhr,3p', '||bad.example^$foo', 'testsite.com###ok', 'testsite.com##div:xpath(//a[)',
+            'testsite.com##+js(set, e2eConstant, true)', '/ads[0-9]{1\\,2}/$script,domain=a.com|~b.a.com', '! comment https://a.com/', '!#if env_firefox', '!#endif',
+        ].join('\n'))});
+        setTimeout(() => {
+            const lines = Array.from(document.querySelectorAll('.CodeMirror-line')).slice(0, 9).map(a => a.innerHTML.replace(/ role="presentation"| style="[^"]*"/g, ''));
+            const marks = Array.from(document.querySelectorAll('.CodeMirror-lintmarker')).map(a => (a.dataset.error || '') + a.textContent.trim());
+            document.querySelector('#enableMyFilters input').checked = true;
+            document.querySelector('#userFiltersApply').disabled = false;
+            document.querySelector('#userFiltersApply').click();
+            setTimeout(() => resolve(JSON.stringify([ lines, marks ], null, 1)), 2500);
+        }, 1500);
+    })`));
+    await d.get(`http://www.testsite.com:${port}/`);
+    await sleep(1500);
+    console.log('user filters:', await d.executeScript(`return JSON.stringify([ Object.entries(window.r).sort(), window.e2eConstant, getComputedStyle(document.getElementById('ok')).display ])`));
+    console.log('picker:', await ext('web_accessible_resources/epicker-ui.html', 1500, `return document.querySelector('.CodeMirror') !== null`));
     code = 0;
     // RESTART: force a selfie, reload the extension, then check again
     const made = await ext('dashboard.html', 800, `return new Promise(r => browser.runtime.getBackgroundPage().then(async w => {
         const s = w.document.createElement('script'); s.type = 'module'; s.src = '/js/e2e-selfie.js'; w.document.body.append(s);
         for ( let i = 0; i < 60 && !w.e2eSelfie; i++ ) { await new Promise(r => setTimeout(r, 250)); } r(String(w.e2eSelfie)); }))`);
     console.log('selfie:', made);
+    // Let it be written to storage
+    await sleep(5000);
     await d.setContext('chrome');
     await d.executeScript(`const id='ublock-rust@localhost'; return AddonManager.getAddonByID(id).then(async a => { await a.disable(); await a.enable(); })`);
     await d.setContext('content');

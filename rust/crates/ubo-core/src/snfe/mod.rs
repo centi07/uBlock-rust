@@ -21,6 +21,7 @@
 
 //! Static network filtering engine, see `src/js/static-net-filtering.js`.
 
+pub mod compiler;
 mod consts;
 mod header;
 mod log;

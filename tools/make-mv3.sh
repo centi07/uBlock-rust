@@ -98,6 +98,10 @@ cp "$UBO_DIR"/src/js/trusted-tokens.js "$UBOL_DIR"/js/
 cp -R "$UBO_DIR"/src/js/resources "$UBOL_DIR"/js/
 cp "$UBO_DIR"/src/js/static-filtering-parser.js "$UBOL_DIR"/js/
 cp "$UBO_DIR"/src/js/urlskip.js "$UBOL_DIR"/js/
+cp "$UBO_DIR"/src/js/wasm-loader.js "$UBOL_DIR"/js/
+[ -f dist/build/wasm/ubo_bg.wasm ] || bash ./tools/make-wasm.sh
+mkdir -p "$UBOL_DIR"/js/wasm
+cp dist/build/wasm/* "$UBOL_DIR"/js/wasm/
 cp "$UBO_DIR"/src/lib/punycode.js "$UBOL_DIR"/js/
 cp -R "$UBO_DIR"/src/lib/regexanalyzer "$UBOL_DIR"/lib/
 
@@ -130,8 +134,6 @@ cp platform/mv3/extension/lib/codemirror/codemirror.LICENSE \
     "$UBOL_DIR"/lib/codemirror/
 cp platform/mv3/extension/lib/codemirror/codemirror-ubol/LICENSE \
     "$UBOL_DIR"/lib/codemirror/codemirror-quickstart.LICENSE
-mkdir -p "$UBOL_DIR"/lib/csstree
-cp "$UBO_DIR"/src/lib/csstree/* "$UBOL_DIR"/lib/csstree/
 cp platform/mv3/extension/lib/s14e-serializer/s14e-serializer.js \
     "$UBOL_DIR"/lib/
 

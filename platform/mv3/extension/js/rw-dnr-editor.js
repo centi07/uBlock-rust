@@ -29,8 +29,11 @@ import {
 import { dom, qs$ } from './dom.js';
 import { i18n, i18n$ } from './i18n.js';
 import { DNREditor } from './dnr-editor.js';
+import { initWasm } from './wasm-loader.js';
 import { parseFilters } from './ubo-parser.js';
 import { textFromRules } from './dnr-parser.js';
+
+await initWasm();
 
 /******************************************************************************/
 

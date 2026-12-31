@@ -22,7 +22,10 @@
 import { dom, qs$, qsa$ } from './dom.js';
 import { localRead, localWrite } from './ext.js';
 import { ExtSelectorCompiler } from './static-filtering-parser.js';
+import { initWasm } from './wasm-loader.js';
 import { toolOverlay } from './tool-overlay-ui.js';
+
+await initWasm();
 
 /******************************************************************************/
 

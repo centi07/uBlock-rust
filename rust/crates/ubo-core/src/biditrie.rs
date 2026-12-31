@@ -138,10 +138,10 @@ impl BidiTrieContainer {
                 if let Some(found) = self.check_extra(next, start, right, check) {
                     return Some(found);
                 }
-                if next.or != 0 {
-                    if let Some(found) = self.matches_left(next.or, haystack, start, right, check) {
-                        return Some(found);
-                    }
+                if next.or != 0
+                    && let Some(found) = self.matches_left(next.or, haystack, start, right, check)
+                {
+                    return Some(found);
                 }
                 icell = next.and;
                 if icell == 0 {

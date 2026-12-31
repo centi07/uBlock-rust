@@ -20,8 +20,15 @@
 */
 
 //! Bindings to the core. See `src/js/static-net-filtering.js` for the JS side.
+//!
+//! No function should return a `JsValue`, or any type of `js_sys`, on its own:
+//! V8 inlines calls to these, then crashes if the caller is deoptimized while
+//! the call is in progress, at least up to version 12.4. Strings and `Vec` are
+//! fine.
 
-use js_sys::{Array, Function};
+mod parser;
+
+use js_sys::Function;
 use ubo_core::regex::Regex;
 use ubo_core::snfe::{type_value, Engine, LogData, Modifier, ModifierType, RequestDetails, Verdict};
 use wasm_bindgen::prelude::*;
@@ -203,23 +210,17 @@ impl NetEngine {
     /// Result, filter, regex, token hash and reason; `undefined` if the last
     /// request did not match.
     #[wasm_bindgen(js_name = logData)]
-    pub fn log_data(&self) -> Option<Array> {
+    pub fn log_data(&self) -> Option<Vec<JsValue>> {
         self.engine.log_data().map(log_to_js)
     }
 
     #[wasm_bindgen(js_name = modifierLogData)]
-    pub fn modifier_log_data(&self, unit: u32, reported: u32, token_hash: u32, bits: u32) -> Array {
+    pub fn modifier_log_data(&self, unit: u32, reported: u32, token_hash: u32, bits: u32) -> Vec<JsValue> {
         let modifier = Modifier { unit, reported, token_hash, bits, value: String::new() };
         log_to_js(self.engine.modifier_log_data(&modifier))
     }
 }
 
-fn log_to_js(data: LogData) -> Array {
-    Array::of5(
-        &data.result.into(),
-        &data.raw.into(),
-        &data.regex.into(),
-        &data.token_hash.into(),
-        &data.reason.into(),
-    )
+fn log_to_js(data: LogData) -> Vec<JsValue> {
+    vec![data.result.into(), data.raw.into(), data.regex.into(), data.token_hash.into(), data.reason.into()]
 }

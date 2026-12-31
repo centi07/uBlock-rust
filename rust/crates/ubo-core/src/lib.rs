@@ -21,10 +21,16 @@
 
 //! Browser-independent filtering logic, ported from uBlock Origin's `src/js`.
 
+pub mod arglist;
 pub mod biditrie;
+pub mod css;
 pub mod hntrie;
+pub mod js;
+pub mod jsonpath;
 pub mod psl;
 pub mod punycode;
 pub mod regex;
+pub mod regex_analyzer;
+pub mod sfp;
 pub mod snfe;
 pub mod uri;

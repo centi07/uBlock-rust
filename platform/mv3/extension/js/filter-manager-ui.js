@@ -21,6 +21,7 @@
 
 import { browser, sendMessage } from './ext.js';
 import { dom, qs$, qsa$ } from './dom.js';
+import { initWasm } from './wasm-loader.js';
 import { nodeFromTemplate } from './dashboard.js';
 import punycode from './punycode.js';
 
@@ -32,7 +33,9 @@ const dataContainer = qs$('section[data-pane="filters"] .hostnames');
 
 function getSFP() {
     if ( getSFP.sfp === undefined ) {
-        getSFP.sfp = import('./static-filtering-parser.js');
+        getSFP.sfp = initWasm().then(( ) =>
+            import('./static-filtering-parser.js')
+        );
     }
     return getSFP.sfp;
 }

@@ -8,3 +8,4 @@ license.workspace = true
 ubo-core = { path = "../ubo-core" }
 serde_json = "1"
 regress = "0.10"
+url = "2"

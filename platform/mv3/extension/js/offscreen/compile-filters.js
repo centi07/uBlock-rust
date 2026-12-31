@@ -26,6 +26,7 @@ import { minimizeRules, minimizeRuleset, validateRules } from '../ubo-parser.js'
 import { builtinScriptlets } from '../resources/scriptlets.js';
 import { fetchList } from './fetch-list.js';
 import { getTrustedTokens } from '../trusted-tokens.js';
+import { initWasm } from '../wasm-loader.js';
 import { makeCosmeticScripts } from './make-cosmetic-filters.js';
 import { parseNetworkFilter } from '../ubo-parser.js';
 import { safeReplace } from './safe-replace.js';
@@ -495,6 +496,7 @@ async function compileSandboxFilters() {
 /******************************************************************************/
 
 (async ( ) => {
+    await initWasm();
     makeScriptlets.init(builtinScriptlets);
     const [
         sandboxResult,

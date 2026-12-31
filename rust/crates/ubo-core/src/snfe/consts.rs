@@ -135,3 +135,39 @@ impl ModifierType {
         (self as u32 - 1).max(1) << MODIFY_SHIFT
     }
 }
+
+/// Identifiers of filter units.
+pub mod fid {
+    pub const ANY: u32 = 0;
+    pub const IMPORTANT: u32 = 1;
+    pub const PLAIN: u32 = 2;
+    pub const PLAIN1: u32 = 3;
+    pub const PLAIN_X: u32 = 4;
+    pub const GENERIC: u32 = 5;
+    pub const ANCHOR_HN_LEFT: u32 = 6;
+    pub const ANCHOR_HN: u32 = 7;
+    pub const ANCHOR_LEFT: u32 = 8;
+    pub const ANCHOR_RIGHT: u32 = 9;
+    pub const TRAILING_SEPARATOR: u32 = 10;
+    pub const REGEX: u32 = 11;
+    pub const METHOD: u32 = 12;
+    pub const NOT_TYPE: u32 = 13;
+    // Domain options have eight units each: one for a single hostname, others
+    // are at the offsets below, to which 1 is added for negated domains.
+    pub const FROM: u32 = 14;
+    pub const TO: u32 = 22;
+    pub const TOP: u32 = 30;
+    pub const DOMAIN_ENTITY: u32 = 2;
+    pub const DOMAIN_SET: u32 = 4;
+    pub const DOMAIN_REGEX: u32 = 6;
+    pub const DENY_ALLOW: u32 = 38;
+    pub const MODIFIER: u32 = 39;
+    pub const HIT_ANY: u32 = 41;
+    pub const COMPOSITE_ALL: u32 = 42;
+    pub const STRICT_PARTY: u32 = 52;
+    pub const RESPONSE_HEADERS: u32 = 53;
+    pub const REQUEST_HEADERS: u32 = 54;
+    pub const IP_ADDRESS: u32 = 55;
+    pub const MESSAGE: u32 = 56;
+    pub const PLAIN_LONG: u32 = 57;
+}

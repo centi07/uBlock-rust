@@ -23,6 +23,9 @@ import * as sfp from './static-filtering-parser.js';
 import { dom } from './dom.js';
 import { faIconsInit } from './fa-icons.js';
 import { i18n } from './i18n.js';
+import { initWasm } from './wasm-loader.js';
+
+await initWasm();
 
 /******************************************************************************/
 

@@ -23,8 +23,9 @@ import '../lib/regexanalyzer/regex.js';
 
 import * as sfp from './static-filtering-parser.js';
 
+import { NetEngine, initWasm, typeIdFromName } from './wasm-loader.js';
 import { dropTask, queueTask } from './tasks.js';
-import { isRE2, toHeaderPattern, tokenizableStrFromRegex } from './regex-analyzer.js';
+import { isRE2, toHeaderPattern } from './regex-analyzer.js';
 
 import { CompiledListReader } from './static-filtering-io.js';
 import { FilteringContext } from './filtering-context.js';
@@ -48,12 +49,10 @@ import { urlSkip } from './urlskip.js';
 const BLOCK_REALM          = 0b0000_0000_0000_0000_0000;
 const ALLOW_REALM          = 0b0000_0000_0000_0000_0001;
 const IMPORTANT_REALM      = 0b0000_0000_0000_0000_0010;
-const BLOCKALLOW_REALM     = BLOCK_REALM | ALLOW_REALM | IMPORTANT_REALM;
 const BLOCKIMPORTANT_REALM = BLOCK_REALM | IMPORTANT_REALM;
 const ANYPARTY_REALM       = 0b0000_0000_0000_0000_0000;
 const FIRSTPARTY_REALM     = 0b0000_0000_0000_0000_1000;
 const THIRDPARTY_REALM     = 0b0000_0000_0000_0001_0000;
-const ALLPARTIES_REALM     = FIRSTPARTY_REALM | THIRDPARTY_REALM;
 const TYPE_REALM           = 0b0000_0000_0011_1110_0000;
 const HEADERS_REALM        = 0b0000_0000_0100_0000_0000;
 const REDIRECT_REALM       = 0b0000_0000_1000_0000_0000;
@@ -61,7 +60,6 @@ const REMOVEPARAM_REALM    = 0b0000_0001_0000_0000_0000;
 const CSP_REALM            = 0b0000_0001_1000_0000_0000;
 const PERMISSIONS_REALM    = 0b0000_0010_0000_0000_0000;
 const URLTRANSFORM_REALM   = 0b0000_0010_1000_0000_0000;
-const REPLACE_REALM        = 0b0000_0011_0000_0000_0000;
 const URLSKIP_REALM        = 0b0000_0011_1000_0000_0000;
 
 const TYPE_REALM_OFFSET = 5;
@@ -93,27 +91,6 @@ const typeNameToTypeValue = {
             'webrtc': 20 << TYPE_REALM_OFFSET,
        'unsupported': 21 << TYPE_REALM_OFFSET,
 };
-
-const otherTypeBitValue = typeNameToTypeValue.other;
-
-const bitFromType = type =>
-    1 << ((typeNameToTypeValue[type] >>> TYPE_REALM_OFFSET) - 1);
-
-// All network request types to bitmap
-//   bring origin to 0 (from TYPE_REALM_OFFSET -- see typeNameToTypeValue)
-//   left-shift 1 by the above-calculated value
-//   subtract 1 to set all type bits
-const allNetworkTypesBits =
-    (1 << (otherTypeBitValue >>> TYPE_REALM_OFFSET)) - 1;
-
-const allTypesBits =
-    allNetworkTypesBits |
-    1 << (typeNameToTypeValue['popup'] >>> TYPE_REALM_OFFSET) - 1 |
-    1 << (typeNameToTypeValue['main_frame'] >>> TYPE_REALM_OFFSET) - 1 |
-    1 << (typeNameToTypeValue['inline-font'] >>> TYPE_REALM_OFFSET) - 1 |
-    1 << (typeNameToTypeValue['inline-script'] >>> TYPE_REALM_OFFSET) - 1;
-const unsupportedTypeBit =
-    1 << (typeNameToTypeValue['unsupported'] >>> TYPE_REALM_OFFSET) - 1;
 
 const typeValueToTypeName = [
     '',
@@ -167,17 +144,6 @@ const MODIFIER_TYPE_PERMISSIONS = 5;
 const MODIFIER_TYPE_URLTRANSFORM = 6;
 const MODIFIER_TYPE_REPLACE = 7;
 const MODIFIER_TYPE_URLSKIP = 8;
-
-const modifierBitsFromType = new Map([
-    [ MODIFIER_TYPE_REDIRECT, REDIRECT_REALM ],
-    [ MODIFIER_TYPE_REDIRECTRULE, REDIRECT_REALM ],
-    [ MODIFIER_TYPE_REMOVEPARAM, REMOVEPARAM_REALM ],
-    [ MODIFIER_TYPE_CSP, CSP_REALM ],
-    [ MODIFIER_TYPE_PERMISSIONS, PERMISSIONS_REALM ],
-    [ MODIFIER_TYPE_URLTRANSFORM, URLTRANSFORM_REALM ],
-    [ MODIFIER_TYPE_REPLACE, REPLACE_REALM ],
-    [ MODIFIER_TYPE_URLSKIP, URLSKIP_REALM ],
-]);
 
 const modifierTypeFromName = new Map([
     [ 'redirect', MODIFIER_TYPE_REDIRECT ],
@@ -826,7 +792,6 @@ FilterPatternPlain.isPatternPlain = true;
 
 registerFilterClass(FilterPatternPlain);
 
-
 class FilterPatternPlain1 extends FilterPatternPlain {
     static match(idata) {
         const left = $$.$tokenBeg - 1;
@@ -848,7 +813,6 @@ class FilterPatternPlain1 extends FilterPatternPlain {
 }
 
 registerFilterClass(FilterPatternPlain1);
-
 
 class FilterPatternPlainX extends FilterPatternPlain {
     static match(idata) {
@@ -2027,21 +1991,6 @@ registerFilterClass(FilterToDomainMissSet);
 registerFilterClass(FilterToRegexHit);
 registerFilterClass(FilterToRegexMiss);
 
-const toOptClasses = [
-    FilterToDomainHit,
-    FilterToEntityHit,
-    FilterToDomainHitSet,
-    FilterToRegexHit,
-    FilterToDomainMiss,
-    FilterToEntityMiss,
-    FilterToDomainMissSet,
-    FilterToRegexMiss,
-];
-
-const compileToDomainOpt = (...args) => {
-    return compileDomainOpt(toOptClasses, ...args);
-};
-
 /******************************************************************************/
 
 // Implements the following filter option:
@@ -2163,21 +2112,6 @@ registerFilterClass(FilterTopDomainHitSet);
 registerFilterClass(FilterTopDomainMissSet);
 registerFilterClass(FilterTopRegexHit);
 registerFilterClass(FilterTopRegexMiss);
-
-const topOptClasses = [
-    FilterTopDomainHit,
-    FilterTopEntityHit,
-    FilterTopDomainHitSet,
-    FilterTopRegexHit,
-    FilterTopDomainMiss,
-    FilterTopEntityMiss,
-    FilterTopDomainMissSet,
-    FilterTopRegexMiss,
-];
-
-const compileTopDomainOpt = (...args) => {
-    return compileDomainOpt(topOptClasses, ...args);
-};
 
 /******************************************************************************/
 
@@ -3461,1025 +3395,40 @@ registerFilterClass(FilterPatternPlainLongSet);
 /******************************************************************************/
 /******************************************************************************/
 
-class PatternTokenizer {
-    // http://www.cse.yorku.ca/~oz/hash.html#djb2
-    static hashFromToken(s) {
-        const l = s.length;
-        if ( l === 0 ) { return EMPTY_TOKEN_HASH; }
-        const vtc = this.validTokenChars;
-        let th = vtc[s.charCodeAt(0)];
-        for ( let i = 1; i !== 7 /* MAX_TOKEN_LENGTH */ && i !== l; i++ ) {
-            th = (th << 5) + th ^ vtc[s.charCodeAt(i)];
-        }
-        return th & 0xFFFFFFF;
-    }
-
-    static tokenFromHash(th) {
-        if ( th === 0 ) { return ''; }
-        return th.toString(16);
-    }
-
-    static validTokenChars = (( ) => {
-        const chars = '0123456789%abcdefghijklmnopqrstuvwxyz';
-        const tokenChars = new Uint8Array(128);
-        for ( let i = 0, n = chars.length; i < n; i++ ) {
-            tokenChars[chars.charCodeAt(i)] = i + 1;
-        }
-        return tokenChars;
-    })();
-}
-
-/******************************************************************************/
-/******************************************************************************/
+// Filters are compiled in Rust, see `rust/crates/ubo-core/src/snfe/compiler.rs`
 
 export class FilterCompiler {
-    constructor(details = {}) {
-        if ( details instanceof FilterCompiler ) {
-            return Object.assign(this, details);
-        }
-        this.reTokens = /[%0-9A-Za-z]+/g;
-        this.optionValues = new Map();
-        this.tokenIdToNormalizedType = new Map([
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_CNAME, bitFromType('cname') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_CSS, bitFromType('stylesheet') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_DOC, bitFromType('main_frame') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_FONT, bitFromType('font') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_FRAME, bitFromType('sub_frame') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_GENERICBLOCK, bitFromType('unsupported') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_GHIDE, bitFromType('generichide') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_IMAGE, bitFromType('image') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_INLINEFONT, bitFromType('inline-font') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_INLINESCRIPT, bitFromType('inline-script') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_MEDIA, bitFromType('media') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_OBJECT, bitFromType('object') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_OTHER, bitFromType('other') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_PING, bitFromType('ping') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_POPUNDER, bitFromType('popunder') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_POPUP, bitFromType('popup') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_SCRIPT, bitFromType('script') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_SHIDE, bitFromType('specifichide') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_XHR, bitFromType('xmlhttprequest') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_WEBRTC, bitFromType('unsupported') ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_WEBSOCKET, bitFromType('websocket') ],
-        ]);
-        this.modifierIdToNormalizedId = new Map([
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_CSP, MODIFIER_TYPE_CSP ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_PERMISSIONS, MODIFIER_TYPE_PERMISSIONS ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECT, MODIFIER_TYPE_REDIRECT ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECTRULE, MODIFIER_TYPE_REDIRECTRULE ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_REMOVEPARAM, MODIFIER_TYPE_REMOVEPARAM ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_URLTRANSFORM, MODIFIER_TYPE_URLTRANSFORM ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_REPLACE, MODIFIER_TYPE_REPLACE ],
-            [ sfp.NODE_TYPE_NET_OPTION_NAME_URLSKIP, MODIFIER_TYPE_URLSKIP ],
-        ]);
-        // These top 100 "bad tokens" are collated using the "miss" histogram
-        // from tokenHistograms(). The "score" is their occurrence among the
-        // 200K+ URLs used in the benchmark and executed against default
-        // filter lists.
-        this.badTokens = new Map([
-            [ 'https',123617 ],
-            [ 'com',76987 ],
-            [ 'js',43620 ],
-            [ 'www',33129 ],
-            [ 'jpg',32221 ],
-            [ 'images',31812 ],
-            [ 'css',19715 ],
-            [ 'png',19140 ],
-            [ 'static',15724 ],
-            [ 'net',15239 ],
-            [ 'de',13155 ],
-            [ 'img',11109 ],
-            [ 'assets',10746 ],
-            [ 'min',7807 ],
-            [ 'cdn',7568 ],
-            [ 'content',6900 ],
-            [ 'wp',6444 ],
-            [ 'fonts',6095 ],
-            [ 'svg',5976 ],
-            [ 'http',5813 ],
-            [ 'ssl',5735 ],
-            [ 'amazon',5440 ],
-            [ 'ru',5427 ],
-            [ 'fr',5199 ],
-            [ 'facebook',5178 ],
-            [ 'en',5146 ],
-            [ 'image',5028 ],
-            [ 'html',4837 ],
-            [ 'media',4833 ],
-            [ 'co',4783 ],
-            [ 'php',3972 ],
-            [ '2019',3943 ],
-            [ 'org',3924 ],
-            [ 'jquery',3531 ],
-            [ '02',3438 ],
-            [ 'api',3382 ],
-            [ 'gif',3350 ],
-            [ 'eu',3322 ],
-            [ 'prod',3289 ],
-            [ 'woff2',3200 ],
-            [ 'logo',3194 ],
-            [ 'themes',3107 ],
-            [ 'icon',3048 ],
-            [ 'google',3026 ],
-            [ 'v1',3019 ],
-            [ 'uploads',2963 ],
-            [ 'googleapis',2860 ],
-            [ 'v3',2816 ],
-            [ 'tv',2762 ],
-            [ 'icons',2748 ],
-            [ 'core',2601 ],
-            [ 'gstatic',2581 ],
-            [ 'ac',2509 ],
-            [ 'utag',2466 ],
-            [ 'id',2459 ],
-            [ 'ver',2448 ],
-            [ 'rsrc',2387 ],
-            [ 'files',2361 ],
-            [ 'uk',2357 ],
-            [ 'us',2271 ],
-            [ 'pl',2262 ],
-            [ 'common',2205 ],
-            [ 'public',2076 ],
-            [ '01',2016 ],
-            [ 'na',1957 ],
-            [ 'v2',1954 ],
-            [ '12',1914 ],
-            [ 'thumb',1895 ],
-            [ 'web',1853 ],
-            [ 'ui',1841 ],
-            [ 'default',1825 ],
-            [ 'main',1737 ],
-            [ 'false',1715 ],
-            [ '2018',1697 ],
-            [ 'embed',1639 ],
-            [ 'player',1634 ],
-            [ 'dist',1599 ],
-            [ 'woff',1593 ],
-            [ 'global',1593 ],
-            [ 'json',1572 ],
-            [ '11',1566 ],
-            [ '600',1559 ],
-            [ 'app',1556 ],
-            [ 'styles',1533 ],
-            [ 'plugins',1526 ],
-            [ '274',1512 ],
-            [ 'random',1505 ],
-            [ 'sites',1505 ],
-            [ 'imasdk',1501 ],
-            [ 'bridge3',1501 ],
-            [ 'news',1496 ],
-            [ 'width',1494 ],
-            [ 'thumbs',1485 ],
-            [ 'ttf',1470 ],
-            [ 'ajax',1463 ],
-            [ 'user',1454 ],
-            [ 'scripts',1446 ],
-            [ 'twitter',1440 ],
-            [ 'crop',1431 ],
-            [ 'new',1412],
-        ]);
-        this.reset();
-    }
-
-    reset() {
-        this.action = BLOCK_REALM;
-        // anchor: bit vector
-        //   0000 (0x0): no anchoring
-        //   0001 (0x1): anchored to the end of the URL.
-        //   0010 (0x2): anchored to the start of the URL.
-        //   0011 (0x3): anchored to the start and end of the URL.
-        //   0100 (0x4): anchored to the hostname of the URL.
-        //   0101 (0x5): anchored to the hostname and end of the URL.
-        this.anchor = 0;
-        this.badFilter = false;
+    constructor() {
         this.error = undefined;
-        this.modifyType = undefined;
-        this.modifyValue = undefined;
-        this.pattern = '';
-        this.party = ANYPARTY_REALM;
-        this.optionUnitBits = 0;
-        this.optionValues.clear();
-        this.isPureHostname = false;
-        this.isGeneric = false;
-        this.isRegex = false;
-        this.strictParty = 0;
-        this.token = '*';
-        this.tokenHash = NO_TOKEN_HASH;
-        this.tokenBeg = 0;
-        this.typeBits = 0;
-        this.notTypeBits = 0;
-        this.methodBits = 0;
-        this.notMethodBits = 0;
-        return this;
     }
 
     start(/* writer */) {
     }
 
-    finish(/* writer */) {
-    }
-
-    clone() {
-        return new FilterCompiler(this);
-    }
-
-    normalizeRegexSource(s) {
-        try {
-            const re = new RegExp(s);
-            return re.source;
-        } catch {
-        }
-        return '';
-    }
-
-    processMethodOption(value) {
-        for ( const method of value.split('|') ) {
-            if ( method.charCodeAt(0) === 0x7E /* '~' */ ) {
-                const bit = FilteringContext.getMethod(method.slice(1)) || 0;
-                if ( bit === 0 ) { continue; }
-                this.notMethodBits |= bit;
-            } else {
-                const bit = FilteringContext.getMethod(method) || 0;
-                if ( bit === 0 ) { continue; }
-                this.methodBits |= bit;
-            }
-        }
-        this.methodBits &= ~this.notMethodBits;
-    }
-
-    // https://github.com/chrisaljoudi/uBlock/issues/589
-    // Be ready to handle multiple negated types
-
-    processTypeOption(id, not) {
-        if ( id !== -1 ) {
-            const typeBit = this.tokenIdToNormalizedType.get(id);
-            if ( not ) {
-                this.notTypeBits |= typeBit;
-            } else {
-                this.typeBits |= typeBit;
-            }
-            return;
-        }
-        // `all` option
-        if ( not ) {
-            this.notTypeBits |= allTypesBits;
-        } else {
-            this.typeBits |= allTypesBits;
-        }
-    }
-
-    processPartyOption(firstParty, not) {
-        if ( not ) {
-            firstParty = !firstParty;
-        }
-        this.party |= firstParty ? FIRSTPARTY_REALM : THIRDPARTY_REALM;
-    }
-
-    processHostnameList(iter, out = []) {
-        let i = 0;
-        for ( const { hn, not, bad } of iter ) {
-            if ( bad ) { return ''; }
-            out[i] = not ? `~${hn}` : hn;
-            i += 1;
-        }
-        out.length = i;
-        return i === 1 ? out[0] : out.join('|');
-    }
-
-    processModifierOption(modifier, value) {
-        if ( this.modifyType !== undefined ) { return false; }
-        const normalized = this.modifierIdToNormalizedId.get(modifier);
-        if ( normalized === undefined ) { return false; }
-        this.modifyType = normalized;
-        this.modifyValue = value || '';
-        return true;
-    }
-
-    processCspOption(value) {
-        this.modifyType = MODIFIER_TYPE_CSP;
-        this.modifyValue = value || '';
-        this.optionUnitBits |= MODIFY_BIT;
-        return true;
-    }
-
-    processOptionWithValue(parser, id) {
-        switch ( id ) {
-        case sfp.NODE_TYPE_NET_OPTION_NAME_CSP:
-            if ( this.processCspOption(parser.getNetOptionValue(id)) === false ) { return false; }
-            break;
-        case sfp.NODE_TYPE_NET_OPTION_NAME_DENYALLOW: {
-            const value = this.processHostnameList(
-                parser.getNetFilterDenyallowOptionIterator()
-            );
-            if ( value === '' ) { return false; }
-            this.optionValues.set('denyallow', value);
-            this.optionUnitBits |= DENYALLOW_BIT;
-            break;
-        }
-        case sfp.NODE_TYPE_NET_OPTION_NAME_FROM: {
-            const iter = parser.getNetFilterFromOptionIterator();
-            const list = [];
-            const value = this.processHostnameList(iter, list);
-            if ( value === '' ) { return false; }
-            this.optionValues.set('from', value);
-            this.optionValues.set('fromList', list);
-            this.optionUnitBits |= FROM_BIT;
-            break;
-        }
-        case sfp.NODE_TYPE_NET_OPTION_NAME_IPADDRESS:
-            this.optionValues.set('ipaddress', parser.getNetOptionValue(id) || '');
-            this.optionUnitBits |= IPADDRESS_BIT;
-            break;
-        case sfp.NODE_TYPE_NET_OPTION_NAME_METHOD:
-            this.processMethodOption(parser.getNetOptionValue(id));
-            this.optionUnitBits |= METHOD_BIT;
-            break;
-        case sfp.NODE_TYPE_NET_OPTION_NAME_PERMISSIONS:
-        case sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECTRULE:
-        case sfp.NODE_TYPE_NET_OPTION_NAME_REMOVEPARAM:
-        case sfp.NODE_TYPE_NET_OPTION_NAME_REPLACE:
-        case sfp.NODE_TYPE_NET_OPTION_NAME_URLSKIP:
-        case sfp.NODE_TYPE_NET_OPTION_NAME_URLTRANSFORM:
-            if ( this.processModifierOption(id, parser.getNetOptionValue(id)) === false ) {
-                return false;
-            }
-            this.optionUnitBits |= MODIFY_BIT;
-            break;
-        case sfp.NODE_TYPE_NET_OPTION_NAME_REASON:
-            this.optionValues.set('reason', parser.getNetOptionValue(id));
-            this.optionUnitBits |= MESSAGE_BIT;
-            break;
-        case sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECT: {
-            const actualId = this.action === ALLOW_REALM
-                ? sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECTRULE
-                : id;
-            if ( this.processModifierOption(actualId, parser.getNetOptionValue(id)) === false ) {
-                return false;
-            }
-            this.optionUnitBits |= MODIFY_BIT;
-            break;
-        }
-        case sfp.NODE_TYPE_NET_OPTION_NAME_REQUESTHEADER: {
-            this.optionValues.set('requestheader', parser.getNetOptionValue(id) || '');
-            this.optionUnitBits |= HEADER_BIT;
-            break;
-        }
-        case sfp.NODE_TYPE_NET_OPTION_NAME_RESPONSEHEADER: {
-            this.optionValues.set('responseheader', parser.getNetOptionValue(id) || '');
-            this.optionUnitBits |= HEADER_BIT;
-            break;
-        }
-        case sfp.NODE_TYPE_NET_OPTION_NAME_TO: {
-            const iter = parser.getNetFilterToOptionIterator();
-            const list = [];
-            const value = this.processHostnameList(iter, list);
-            if ( value === '' ) { return false; }
-            this.optionValues.set('to', value);
-            this.optionValues.set('toList', list);
-            this.optionUnitBits |= TO_BIT;
-            break;
-        }
-        case sfp.NODE_TYPE_NET_OPTION_NAME_TOP: {
-            const iter = parser.getNetFilterTopOptionIterator();
-            const list = [];
-            const value = this.processHostnameList(iter, list);
-            if ( value === '' ) { return false; }
-            this.optionValues.set('top', value);
-            this.optionValues.set('topList', list);
-            this.optionUnitBits |= TOP_BIT;
-            break;
-        }
-        default:
-            break;
-        }
-        return true;
-    }
-
-    process(parser) {
-        // important!
-        this.reset();
-
-        if ( parser.hasError() ) {
-            return this.FILTER_INVALID;
-        }
-
-        if ( parser.isException() ) {
-            this.action = ALLOW_REALM;
-        }
-
-        if ( parser.isLeftHnAnchored() ) {
-            this.anchor |= 0b100;
-        } else if ( parser.isLeftAnchored() ) {
-            this.anchor |= 0b010;
-        }
-        if ( parser.isRightAnchored() ) {
-            this.anchor |= 0b001;
-        }
-
-        this.pattern = parser.getNetPattern();
-        if ( parser.isHostnamePattern() ) {
-            this.isPureHostname = true;
-        } else if ( parser.isGenericPattern() ) {
-            this.isGeneric = true;
-        } else if ( parser.isRegexPattern() ) {
-            this.isRegex = true;
-        }
-
-        for ( const type of parser.getNodeTypes() ) {
-            switch ( type ) {
-            case sfp.NODE_TYPE_NET_OPTION_NAME_1P:
-                this.processPartyOption(true, parser.isNegatedOption(type));
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_STRICT1P:
-                this.strictParty = this.strictParty === -1 ? 0 : 1;
-                this.optionUnitBits |= STRICT_PARTY_BIT;
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_3P:
-                this.processPartyOption(false, parser.isNegatedOption(type));
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_STRICT3P:
-                this.strictParty = this.strictParty === 1 ? 0 : -1;
-                this.optionUnitBits |= STRICT_PARTY_BIT;
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_ALL:
-                this.processTypeOption(-1);
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_BADFILTER:
-                this.badFilter = true;
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_CNAME:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_CSS:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_DOC:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_FONT:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_FRAME:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_GENERICBLOCK:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_GHIDE:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_IMAGE:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_INLINEFONT:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_INLINESCRIPT:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_MEDIA:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_OBJECT:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_OTHER:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_PING:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_POPUNDER:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_POPUP:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_SCRIPT:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_SHIDE:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_XHR:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_WEBRTC:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_WEBSOCKET:
-                this.processTypeOption(type, parser.isNegatedOption(type));
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_CSP:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_DENYALLOW:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_FROM:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_IPADDRESS:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_METHOD:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_PERMISSIONS:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_REASON:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECT:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECTRULE:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_REMOVEPARAM:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_REPLACE:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_REQUESTHEADER:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_RESPONSEHEADER:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_TO:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_TOP:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_URLSKIP:
-            case sfp.NODE_TYPE_NET_OPTION_NAME_URLTRANSFORM:
-                if ( this.processOptionWithValue(parser, type) === false ) {
-                    return this.FILTER_INVALID;
-                }
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_EHIDE: {
-                const not = parser.isNegatedOption(type);
-                this.processTypeOption(sfp.NODE_TYPE_NET_OPTION_NAME_SHIDE, not);
-                this.processTypeOption(sfp.NODE_TYPE_NET_OPTION_NAME_GHIDE, not);
-                break;
-            }
-            case sfp.NODE_TYPE_NET_OPTION_NAME_EMPTY: {
-                const id = this.action === ALLOW_REALM
-                    ? sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECTRULE
-                    : sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECT;
-                if ( this.processModifierOption(id, 'empty') === false ) {
-                    return this.FILTER_INVALID;
-                }
-                this.optionUnitBits |= MODIFY_BIT;
-                break;
-            }
-            case sfp.NODE_TYPE_NET_OPTION_NAME_IMPORTANT:
-                this.optionUnitBits |= IMPORTANT_BIT;
-                this.action = BLOCKIMPORTANT_REALM;
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_MATCHCASE:
-                this.optionValues.set('match-case', true);
-                break;
-            case sfp.NODE_TYPE_NET_OPTION_NAME_MP4: {
-                const id = this.action === ALLOW_REALM
-                    ? sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECTRULE
-                    : sfp.NODE_TYPE_NET_OPTION_NAME_REDIRECT;
-                if ( this.processModifierOption(id, 'noopmp4-1s') === false ) {
-                    return this.FILTER_INVALID;
-                }
-                this.processTypeOption(sfp.NODE_TYPE_NET_OPTION_NAME_MEDIA, false);
-                this.optionUnitBits |= MODIFY_BIT;
-                break;
-            }
-            default:
-                break;
-            }
-        }
-
-        if ( this.party === ALLPARTIES_REALM ) {
-            this.party = ANYPARTY_REALM;
-        }
-
-        // Negated network types? Toggle on all network type bits.
-        // Negated non-network types can only toggle themselves.
-        //
-        // https://github.com/gorhill/uBlock/issues/2385
-        //   Toggle on all network types if:
-        //   - at least one network type is negated; or
-        //   - no network type is present -- i.e. all network types are
-        //     implicitly toggled on
-        if ( this.notTypeBits !== 0 ) {
-            if ( (this.typeBits && allNetworkTypesBits) === allNetworkTypesBits ) {
-                this.typeBits &= ~this.notTypeBits | allNetworkTypesBits;
-            } else {
-                this.typeBits &= ~this.notTypeBits;
-            }
-            this.optionUnitBits |= NOT_TYPE_BIT;
-        }
-
-        // CSP/permissions options implicitly apply only to
-        // document/subdocument.
-        if (
-            this.modifyType === MODIFIER_TYPE_CSP ||
-            this.modifyType === MODIFIER_TYPE_PERMISSIONS
-        ) {
-            if ( this.typeBits === 0 ) {
-                this.processTypeOption(sfp.NODE_TYPE_NET_OPTION_NAME_DOC, false);
-                this.processTypeOption(sfp.NODE_TYPE_NET_OPTION_NAME_FRAME, false);
-            }
-        }
-
-        // https://github.com/gorhill/uBlock/issues/2283
-        //   Abort if type is only for unsupported types, otherwise
-        //   toggle off `unsupported` bit.
-        if ( this.typeBits & unsupportedTypeBit ) {
-            this.typeBits &= ~unsupportedTypeBit;
-            if ( this.typeBits === 0 ) { return this.FILTER_UNSUPPORTED; }
-        }
-
-        // Plain hostname? (from HOSTS file)
-        if ( this.isPureHostname && parser.hasOptions() === false ) {
-            this.anchor |= 0b100;
-            return this.FILTER_OK;
-        }
-
-        // regex?
-        if ( this.isRegex ) {
-            return this.FILTER_OK;
-        }
-
-        if ( this.pattern.length > 1024 ) {
-            return this.FILTER_UNSUPPORTED;
-        }
-
-        return this.FILTER_OK;
-    }
-
-    // Given a string, find a good token. Tokens which are too generic,
-    // i.e. very common with a high probability of ending up as a miss,
-    // are not good. Avoid if possible. This has a significant positive
-    // impact on performance.
-    //
-    // For pattern-less removeparam filters, try to derive a pattern from
-    // the removeparam value.
-
-    makeToken() {
-        if ( this.pattern === '*' ) {
-            if ( this.modifyType !== MODIFIER_TYPE_REMOVEPARAM ) { return; }
-            return this.extractTokenFromQuerypruneValue();
-        }
-        if ( this.isRegex ) {
-            return this.extractTokenFromRegex(this.pattern);
-        }
-        this.extractTokenFromPattern(this.pattern);
-    }
-
-    // Note: a one-char token is better than a documented bad token.
-    extractTokenFromPattern(pattern) {
-        this.reTokens.lastIndex = 0;
-        let bestMatch = null;
-        let bestBadness = 0x7FFFFFFF;
-        for (;;) {
-            const match = this.reTokens.exec(pattern);
-            if ( match === null ) { break; }
-            const token = match[0];
-            const badness = token.length > 1 ? this.badTokens.get(token) || 0 : 1;
-            if ( badness >= bestBadness ) { continue; }
-            if ( match.index > 0 ) {
-                const c = pattern.charCodeAt(match.index - 1);
-                if ( c === 0x2A /* '*' */ ) { continue; }
-            }
-            if ( token.length < MAX_TOKEN_LENGTH ) {
-                const lastIndex = this.reTokens.lastIndex;
-                if ( lastIndex < pattern.length ) {
-                    const c = pattern.charCodeAt(lastIndex);
-                    if ( c === 0x2A /* '*' */ ) { continue; }
-                }
-            }
-            bestMatch = match;
-            if ( badness === 0 ) { break; }
-            bestBadness = badness;
-        }
-        if ( bestMatch !== null ) {
-            this.token = bestMatch[0];
-            this.tokenHash = PatternTokenizer.hashFromToken(this.token);
-            this.tokenBeg = bestMatch.index;
-        }
-    }
-
-    // https://github.com/gorhill/uBlock/issues/2781
-    //   For efficiency purpose, try to extract a token from a regex-based
-    //   filter.
-    // https://github.com/uBlockOrigin/uBlock-issues/issues/1145#issuecomment-657036902
-    //   Mind `\b` directives: `/\bads\b/` should result in token being `ads`,
-    //   not `bads`.
-    extractTokenFromRegex(pattern) {
-        pattern = tokenizableStrFromRegex(pattern);
-        this.reTokens.lastIndex = 0;
-        let bestToken;
-        let bestBadness = 0x7FFFFFFF;
-        for (;;) {
-            const matches = this.reTokens.exec(pattern);
-            if ( matches === null ) { break; }
-            const { 0: token, index } = matches;
-            if ( index === 0 || pattern.charAt(index - 1) === '\x01' ) {
-                continue;
-            }
-            const { lastIndex } = this.reTokens;
-            if (
-                token.length < MAX_TOKEN_LENGTH && (
-                    lastIndex === pattern.length ||
-                    pattern.charAt(lastIndex) === '\x01'
-                )
-            ) {
-                continue;
-            }
-            const badness = token.length > 1
-                ? this.badTokens.get(token) || 0
-                : 1;
-            if ( badness < bestBadness ) {
-                bestToken = token;
-                if ( badness === 0 ) { break; }
-                bestBadness = badness;
-            }
-        }
-        if ( bestToken !== undefined ) {
-            this.token = bestToken.toLowerCase();
-            this.tokenHash = PatternTokenizer.hashFromToken(this.token);
-        }
-    }
-
-    // https://github.com/uBlockOrigin/uAssets/discussions/14683#discussioncomment-3559284
-    //   If the removeparam value is a regex, unescape escaped commas
-    extractTokenFromQuerypruneValue() {
-        const pattern = this.modifyValue;
-        if ( pattern === '*' || pattern.charCodeAt(0) === 0x7E /* '~' */ ) {
-            return;
-        }
-        const match = /^\/(.+)\/i?$/.exec(pattern);
-        if ( match !== null ) {
-            return this.extractTokenFromRegex(
-                match[1].replace(/(\{\d*)\\,/, '$1,')
-            );
-        }
-        if ( pattern.startsWith('|') ) {
-            return this.extractTokenFromRegex('\\b' + pattern.slice(1));
-        }
-        this.extractTokenFromPattern(pattern.toLowerCase());
-    }
-
-    hasNoOptionUnits() {
-        return this.optionUnitBits === 0;
-    }
-
-    isJustOrigin() {
-        if ( this.optionUnitBits !== FROM_BIT ) { return false; }
-        if ( this.isRegex ) { return false; }
-        if ( /[/~]/.test(this.optionValues.get('from')) ) { return false; }
-        if ( this.pattern === '*' ) { return true; }
-        if ( this.anchor !== 0b010 ) { return false; }
-        if ( /^(?:http[s*]?:(?:\/\/)?)$/.test(this.pattern) ) { return true; }
-        return false;
-    }
-
-    domainIsEntity(s) {
-        const l = s.length;
-        return l > 2 &&
-               s.charCodeAt(l-1) === 0x2A /* '*' */ &&
-               s.charCodeAt(l-2) === 0x2E /* '.' */;
-    }
-
     compile(parser, writer) {
-        const r = this.process(parser);
-
-        // Ignore non-static network filters
-        if ( r === this.FILTER_INVALID ) { return false; }
-
-        // Ignore filters with unsupported options
-        if ( r === this.FILTER_UNSUPPORTED ) {
-            const who = writer.properties.get('name') || '?';
-            this.error = `Invalid network filter in ${who}: ${parser.raw}`;
+        this.error = undefined;
+        const compiled = parser.compileNetworkFilter();
+        if ( compiled === undefined ) { return false; }
+        if ( compiled.length === 0 ) {
+            const name = writer.properties.get('name') || '?';
+            this.error = `Invalid network filter in ${name}: ${parser.raw}`;
             return false;
         }
-
-        writer.select(
-            this.badFilter
-                ? 'NETWORK_FILTERS:BAD'
-                : 'NETWORK_FILTERS:GOOD'
-        );
-
-        // Reminder:
-        //   `redirect=` is a combination of a `redirect-rule` filter and a
-        //   block filter.
-        if ( this.modifyType === MODIFIER_TYPE_REDIRECT ) {
-            this.modifyType = MODIFIER_TYPE_REDIRECTRULE;
-            // Do not generate block rule when compiling to DNR ruleset
-            if ( parser.options.toDNR !== true ) {
-                const parsedBlock = this.clone();
-                parsedBlock.modifyType = undefined;
-                parsedBlock.optionUnitBits &= ~MODIFY_BIT;
-                parsedBlock.compileToFilter(writer);
-            }
+        for ( let i = 0; i < compiled.length; i += 2 ) {
+            writer.select(`NETWORK_FILTERS:${compiled[i+0]}`);
+            writer.pushSerialized(compiled[i+1]);
         }
-
-        this.compileToFilter(writer);
-
-        if (
-            this.optionValues.has('requestheader') &&
-            this.badFilter === false &&
-            parser.isException() === false
-        ) {
-            writer.select('NETWORK_FILTERS:REQUESTHEADER');
-            writer.push(this.requestHeaderHostname());
-        }
-
         return true;
     }
 
-    requestHeaderHostname() {
-        if ( (this.anchor & 0b100) === 0 ) { return '*'; }
-        const match = /^(?:[0-9a-z-]+\.)*[0-9a-z-]+/.exec(this.pattern);
-        if ( match === null ) { return '*'; }
-        const rest = this.pattern.slice(match[0].length);
-        if ( rest !== '' && /^[/^]/.test(rest) === false ) { return '*'; }
-        return match[0];
+    finish(/* writer */) {
     }
-
-    compileToFilter(writer) {
-        // Pure hostnames, use more efficient dictionary lookup
-        if ( this.isPureHostname && this.hasNoOptionUnits() ) {
-            this.tokenHash = DOT_TOKEN_HASH;
-            this.compileToAtomicFilter(this.pattern, writer);
-            return;
-        }
-
-        this.makeToken();
-
-        // Special pattern/option cases:
-        // - `*$domain=...`
-        // - `|http://$domain=...`
-        // - `|https://$domain=...`
-        // The semantic of "just-origin" filters is that contrary to normal
-        // filters, the original filter is split into as many filters as there
-        // are entries in the `domain=` option.
-        if ( this.isJustOrigin() ) {
-            if ( this.pattern === '*' || this.pattern.startsWith('http*') ) {
-                this.tokenHash = ANY_TOKEN_HASH;
-            } else if /* 'https:' */ ( this.pattern.startsWith('https') ) {
-                this.tokenHash = ANY_HTTPS_TOKEN_HASH;
-            } else /* 'http:' */ {
-                this.tokenHash = ANY_HTTP_TOKEN_HASH;
-            }
-            for ( const hn of this.optionValues.get('fromList') ) {
-                this.compileToAtomicFilter(hn, writer);
-            }
-            return;
-        }
-
-        const units = [];
-
-        // Pattern
-        const patternClass = this.compilePattern(units);
-
-        // Anchor: must never appear before pattern unit
-        if ( (this.anchor & 0b100) !== 0 ) {
-            if ( this.isPureHostname ) {
-                units.push(FilterAnchorHn.compile());
-            } else {
-                units.push(FilterAnchorHnLeft.compile());
-            }
-        } else if ( (this.anchor & 0b010) !== 0 ) {
-            units.push(FilterAnchorLeft.compile());
-        }
-        if ( (this.anchor & 0b001) !== 0 ) {
-            units.push(FilterAnchorRight.compile());
-        }
-
-        // Method(s)
-        if ( this.methodBits !== 0 || this.notMethodBits !== 0 ) {
-            units.push(FilterMethod.compile(this));
-        }
-
-        // Not types
-        if ( this.notTypeBits !== 0 ) {
-            units.push(FilterNotType.compile(this));
-        }
-
-        // Strict partiness
-        if ( this.strictParty !== 0 ) {
-            units.push(FilterStrictParty.compile(this));
-        }
-
-        // Origin
-        if ( (this.optionUnitBits & FROM_BIT) !== 0 ) {
-            compileFromDomainOpt(
-                this.optionValues.get('fromList'),
-                units.length !== 0 && patternClass.isSlow === true,
-                units
-            );
-        }
-
-        // Destination
-        if ( (this.optionUnitBits & TO_BIT) !== 0 ) {
-            compileToDomainOpt(
-                this.optionValues.get('toList'),
-                units.length !== 0 && patternClass.isSlow === true,
-                units
-            );
-        }
-
-        // Top origin
-        if ( (this.optionUnitBits & TOP_BIT) !== 0 ) {
-            compileTopDomainOpt(
-                this.optionValues.get('topList'),
-                units.length !== 0 && patternClass.isSlow === true,
-                units
-            );
-        }
-
-        // Deny-allow
-        if ( (this.optionUnitBits & DENYALLOW_BIT) !== 0 ) {
-            units.push(FilterDenyAllow.compile(this));
-        }
-
-        // IP address
-        if ( (this.optionUnitBits & IPADDRESS_BIT) !== 0 ) {
-            units.push(FilterIPAddress.compile(this));
-        }
-
-        // Header
-        if ( (this.optionUnitBits & HEADER_BIT) !== 0 ) {
-            if ( this.optionValues.has('requestheader') ) {
-                units.push(FilterOnRequestHeaders.compile(this));
-            }
-            if ( this.optionValues.has('responseheader') ) {
-                units.push(FilterOnResponseHeaders.compile(this));
-            }
-            this.action |= HEADERS_REALM;
-        }
-
-        // Message
-        if ( (this.optionUnitBits & MESSAGE_BIT) !== 0 ) {
-            units.push(FilterMessage.compile(this));
-        }
-
-        // Important
-        //
-        // IMPORTANT: must always appear at the end of the sequence, so as to
-        // ensure $isBlockImportant is set only for matching filters.
-        if ( (this.optionUnitBits & IMPORTANT_BIT) !== 0 ) {
-            units.push(FilterImportant.compile());
-        }
-
-        // Modifier
-        //
-        // IMPORTANT: the modifier unit MUST always appear first in a sequence
-        if ( this.modifyType !== undefined ) {
-            units.unshift(FilterModifier.compile(this));
-            this.action = (this.action & ~BLOCKALLOW_REALM) |
-                modifierBitsFromType.get(this.modifyType);
-        }
-
-        const fdata = units.length === 1
-            ? units[0]
-            : FilterCompositeAll.compile(units);
-
-        this.compileToAtomicFilter(fdata, writer);
-
-        if ( (this.optionUnitBits & IPADDRESS_BIT) !== 0 ) {
-            if ( (this.action & HEADERS_REALM) !== 0 ) { return; }
-            this.action |= HEADERS_REALM;
-            this.compileToAtomicFilter(fdata, writer);
-        }
-    }
-
-    compilePattern(units) {
-        if ( this.isRegex ) {
-            units.push(FilterRegex.compile(this));
-            return FilterRegex;
-        }
-        if ( this.pattern === '*' ) {
-            units.push(FilterPatternAny.compile());
-            return FilterPatternAny;
-        }
-        if ( this.tokenHash === NO_TOKEN_HASH ) {
-            units.push(FilterPatternGeneric.compile(this));
-            return FilterPatternGeneric;
-        }
-        if ( this.pattern.includes('*') === false ) {
-            const caretPos = this.pattern.indexOf('^');
-            if ( caretPos === -1 ) {
-                units.push(FilterPatternPlain.compile(this));
-                return FilterPatternPlain;
-            }
-            if ( caretPos === (this.pattern.length - 1) ) {
-                this.pattern = this.pattern.slice(0, -1);
-                units.push(FilterPatternPlain.compile(this));
-                units.push(FilterTrailingSeparator.compile());
-                return FilterPatternPlain;
-            }
-        }
-        units.push(FilterPatternGeneric.compile(this));
-        return FilterPatternGeneric;
-    }
-
-    compileToAtomicFilter(fdata, writer) {
-        const catBits = this.action | this.party;
-        let { typeBits } = this;
-
-        // Typeless
-        if ( typeBits === 0 ) {
-            writer.push([ catBits, this.tokenHash, fdata ]);
-            return;
-        }
-        // If all network types are set, create a typeless filter. Excluded
-        // network types are tested at match time, se we act as if they are
-        // set.
-        if ( (typeBits & allNetworkTypesBits) === allNetworkTypesBits ) {
-            writer.push([ catBits, this.tokenHash, fdata ]);
-            typeBits &= ~allNetworkTypesBits;
-            if ( typeBits === 0 ) { return; }
-        }
-        // One filter per specific types
-        let bitOffset = 1;
-        do {
-            if ( typeBits & 1 ) {
-                writer.push([
-                    catBits | (bitOffset << TYPE_REALM_OFFSET),
-                    this.tokenHash,
-                    fdata
-                ]);
-            }
-            bitOffset += 1;
-            typeBits >>>= 1;
-        } while ( typeBits !== 0 );
-    }
-
-    FILTER_OK = 0;
-    FILTER_INVALID     = 1;
-    FILTER_UNSUPPORTED = 2;
 }
-
-// These are to quickly test whether a filter is composite
-const FROM_BIT         = 0b0_0000_0000_0001;
-const TO_BIT           = 0b0_0000_0000_0010;
-const TOP_BIT          = 0b0_0000_0000_0100;
-const DENYALLOW_BIT    = 0b0_0000_0000_1000;
-const HEADER_BIT       = 0b0_0000_0001_0000;
-const STRICT_PARTY_BIT = 0b0_0000_0010_0000;
-const MODIFY_BIT       = 0b0_0000_0100_0000;
-const NOT_TYPE_BIT     = 0b0_0000_1000_0000;
-const IMPORTANT_BIT    = 0b0_0001_0000_0000;
-const METHOD_BIT       = 0b0_0010_0000_0000;
-const IPADDRESS_BIT    = 0b0_0100_0000_0000;
-const MESSAGE_BIT      = 0b0_1000_0000_0000;
 
 /******************************************************************************/
 /******************************************************************************/
 
 // The matching engine is implemented in Rust, see `rust/crates/ubo-core`.
-
-let wasm;
-
-const loadWasm = async source => {
-    const module = await import('./wasm/ubo.js');
-    await module.default(source && { module_or_path: source });
-    wasm = module;
-};
 
 class EngineLogData {
     constructor([ result, raw, regex, tokenHash, reason ]) {
@@ -4552,11 +3501,9 @@ export class StaticNetFilteringEngine {
 
     // Nothing is matched until this is done. The compiled module needs to be
     // provided only where it can't be fetched.
-    static #loading;
     async init(source) {
-        StaticNetFilteringEngine.#loading ??= loadWasm(source);
-        await StaticNetFilteringEngine.#loading;
-        this.#engine ??= new wasm.NetEngine(domainFromHostname);
+        await initWasm(source);
+        this.#engine ??= new NetEngine(domainFromHostname);
     }
 
     get acceptedCount() {
@@ -4641,7 +3588,7 @@ export class StaticNetFilteringEngine {
     #setRequest(fctxt) {
         let typeId = typeIds.get(fctxt.type);
         if ( typeId === undefined ) {
-            typeId = wasm.typeIdFromName(`${fctxt.type}`);
+            typeId = typeIdFromName(`${fctxt.type}`);
             typeIds.set(fctxt.type, typeId);
         }
         this.#engine.setRequest(
