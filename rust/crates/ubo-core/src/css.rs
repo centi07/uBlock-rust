@@ -492,6 +492,9 @@ pub fn parse_declaration_list(source: &str) -> usize {
     count
 }
 
+/// The stack is limited, and running out of it is fatal to the whole module.
+const MAX_DEPTH: usize = 100;
+
 struct Parser<'a> {
     source: &'a str,
     first_offset: usize,
@@ -506,6 +509,7 @@ struct Parser<'a> {
     end: usize,
     /// Not unset by `seek`, as in CSSTree.
     eof: bool,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -522,6 +526,7 @@ impl<'a> Parser<'a> {
             start: first_offset,
             end: first_offset,
             eof: false,
+            depth: 0,
         };
         parser.seek(0);
         parser
@@ -895,7 +900,12 @@ impl<'a> Parser<'a> {
             _ => return Ok(vec![self.raw()]),
         };
         self.skip_blank();
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return self.error("Too many nested selectors");
+        }
         let children = parse(self)?;
+        self.depth -= 1;
         self.skip_blank();
         Ok(children)
     }

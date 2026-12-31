@@ -36,6 +36,14 @@ export function getExtEngine() {
     return engine;
 }
 
+// The former one stays in use until then, so that there is never a moment
+// without filters.
+export function replaceExtEngine(replacement) {
+    const former = engine;
+    engine = replacement;
+    former?.free();
+}
+
 /******************************************************************************/
 
 const NO_COUNTS = [ 0, 0, 0, 0, 0, 0, 0, 0 ];

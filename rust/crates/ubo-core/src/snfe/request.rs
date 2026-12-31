@@ -70,10 +70,11 @@ impl Host {
     pub fn entity(&self, domain_of: &dyn Fn(&str) -> String) -> &str {
         self.entity.get_or_init(|| {
             let domain = domain_of(&self.name);
-            match domain.find('.') {
-                Some(i) => format!("{}.*", &self.name[..self.name.len() + i - domain.len()]),
-                None => String::new(),
-            }
+            let name = domain.find('.').and_then(|i| {
+                let end = (self.name.len() + i).checked_sub(domain.len())?;
+                self.name.get(..end)
+            });
+            name.map_or(String::new(), |name| format!("{name}.*"))
         })
     }
 }

@@ -47,10 +47,10 @@ extern "C" {
     type JsRegExp;
     #[wasm_bindgen(constructor, js_class = "RegExp", catch)]
     fn new(pattern: &str, flags: &str) -> Result<JsRegExp, JsValue>;
-    #[wasm_bindgen(method)]
-    fn test(this: &JsRegExp, text: &str) -> bool;
-    #[wasm_bindgen(method)]
-    fn exec(this: &JsRegExp, text: &str) -> Option<JsMatch>;
+    #[wasm_bindgen(method, catch)]
+    fn test(this: &JsRegExp, text: &str) -> Result<bool, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    fn exec(this: &JsRegExp, text: &str) -> Result<Option<JsMatch>, JsValue>;
     type JsMatch;
     #[wasm_bindgen(method, getter)]
     fn index(this: &JsMatch) -> usize;
@@ -58,14 +58,17 @@ extern "C" {
     fn get(this: &JsMatch, i: u32) -> JsString;
 }
 
+/// Browsers throw when running out of stack, which a page can cause with a long
+/// URL. This must not go through Rust code: what is borrowed at this point would
+/// stay so forever, i.e. nothing would be filtered anymore.
 struct HostRegex(JsRegExp);
 
 impl Regex for HostRegex {
     fn match_end(&self, text: &str) -> Option<usize> {
-        self.0.exec(text).map(|found| found.index() + found.get(0).length() as usize)
+        self.0.exec(text).ok()?.map(|found| found.index() + found.get(0).length() as usize)
     }
     fn test(&self, text: &str) -> bool {
-        self.0.test(text)
+        self.0.test(text).unwrap_or(false)
     }
 }
 

@@ -19,8 +19,10 @@
     Home: https://github.com/gorhill/uBlock
 */
 
+import { getExtEngine, replaceExtEngine } from './ext-engine.js';
+
+import { ExtEngine } from './wasm-loader.js';
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
-import { getExtEngine } from './ext-engine.js';
 import htmlFilteringEngine from './html-filtering.js';
 import httpheaderFilteringEngine from './httpheader-filtering.js';
 import scriptletFilteringEngine from './scriptlet-filtering.js';
@@ -77,19 +79,45 @@ staticExtFilteringEngine.reset = function() {
     htmlFilteringEngine.reset();
 };
 
-staticExtFilteringEngine.freeze = function() {
-    getExtEngine()?.freeze();
-    scriptletFilteringEngine.freeze();
-};
-
-// `compiled` is the whole content of a compiled list
-staticExtFilteringEngine.fromCompiledContent = function(compiled, options) {
-    getExtEngine()?.addCompiled(
+const addCompiled = (engine, compiled, options) => {
+    engine?.addCompiled(
         compiled,
         options.skipCosmetic !== true,
         options.skipGenericCosmetic !== true,
         options.skipHTML !== true
     );
+};
+
+// To add to the filters currently enforced, `compiled` is the whole content of
+// a compiled list
+staticExtFilteringEngine.fromCompiledContent = function(compiled, options) {
+    addCompiled(getExtEngine(), compiled, options);
+};
+
+staticExtFilteringEngine.freeze = function() {
+    getExtEngine()?.freeze();
+    scriptletFilteringEngine.freeze();
+};
+
+// Load lists while the current filters are still enforced. These are replaced
+// all at once with commit().
+staticExtFilteringEngine.createLoader = function() {
+    const engine = new ExtEngine();
+    const sumCounts = offset =>
+        engine.counts().reduce((sum, n, i) => i % 2 === offset ? sum + n : sum, 0);
+    return {
+        get acceptedCount() { return sumCounts(0); },
+        get discardedCount() { return sumCounts(1); },
+        fromCompiledContent(compiled, options) {
+            addCompiled(engine, compiled, options);
+        },
+        commit() {
+            engine.freeze();
+            staticExtFilteringEngine.reset();
+            replaceExtEngine(engine);
+            scriptletFilteringEngine.freeze();
+        },
+    };
 };
 
 staticExtFilteringEngine.toSelfie = async function() {

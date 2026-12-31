@@ -639,7 +639,12 @@ onBroadcast(msg => {
     const cfe = cosmeticFilteringEngine;
     const acceptedCount = snfe.acceptedCount + cfe.acceptedCount;
     const discardedCount = snfe.discardedCount + cfe.discardedCount;
-    this.applyCompiledFilters(snfe, compiledFilters, true);
+    this.applyCompiledFilters(snfe, staticExtFilteringEngine, compiledFilters, true);
+    // If lists are being reloaded, the user list might already have been read.
+    if ( this.pendingEngines ) {
+        const { snfe, sxfe } = this.pendingEngines;
+        this.applyCompiledFilters(snfe, sxfe, compiledFilters, true);
+    }
     const entry = this.availableFilterLists[this.userFiltersPath];
     const deltaEntryCount = snfe.acceptedCount +
         cfe.acceptedCount - acceptedCount;
@@ -911,18 +916,19 @@ onBroadcast(msg => {
     const snfeNew = new StaticNetFilteringEngine();
     await snfeNew.init();
     ubolog(`loadFilterLists() New static network filtering engine instance created at ${elapsed()}`);
-    staticExtFilteringEngine.reset();
+    const sxfeNew = staticExtFilteringEngine.createLoader();
+    µb.pendingEngines = { snfe: snfeNew, sxfe: sxfeNew };
     µb.selfieManager.destroy({ suspend: true });
     staticFilteringReverseLookup.resetLists();
-    ubolog(`loadFilterLists() All static extended filters removed at ${elapsed()}`);
+    ubolog(`loadFilterLists() New static extended filtering engine instance created at ${elapsed()}`);
 
     const loadedListKeys = [];
     const applyCompiledFilters = (assetKey, compiled) => {
         ubolog(`loadFilterLists() Loading filters from ${assetKey} at ${elapsed()}`);
-        const sxfe = staticExtFilteringEngine;
+        const sxfe = sxfeNew;
         const acceptedCount = snfeNew.acceptedCount + sxfe.acceptedCount;
         const discardedCount = snfeNew.discardedCount + sxfe.discardedCount;
-        µb.applyCompiledFilters(snfeNew, compiled, assetKey === µb.userFiltersPath);
+        µb.applyCompiledFilters(snfeNew, sxfeNew, compiled, assetKey === µb.userFiltersPath);
         if ( Object.hasOwn(µb.availableFilterLists, assetKey) ) {
             const entry = µb.availableFilterLists[assetKey];
             entry.entryCount = snfeNew.acceptedCount + sxfe.acceptedCount -
@@ -940,6 +946,9 @@ onBroadcast(msg => {
         toLoad.push(
             µb.getCompiledFilterList(assetKey).then(details => {
                 applyCompiledFilters(details.assetKey, details.content);
+            }).catch(reason => {
+                // Other lists must still be loaded
+                ubolog(`loadFilterLists() Failed to load ${assetKey}: ${reason}`);
             })
         );
     }
@@ -953,18 +962,19 @@ onBroadcast(msg => {
         }
         if ( µb.inMemoryFiltersCompiled !== '' ) {
             toLoad.push(
-                µb.applyCompiledFilters(snfeNew, µb.inMemoryFiltersCompiled, true)
+                µb.applyCompiledFilters(snfeNew, sxfeNew, µb.inMemoryFiltersCompiled, true)
             );
         }
     }
     await Promise.all(toLoad);
     ubolog(`loadFilterLists() All compiled filters in memory at ${elapsed()}`);
 
+    µb.pendingEngines = undefined;
     snfeNew.freeze();
     µb.staticNetFilteringEngine = snfeNew;
     ubolog(`loadFilterLists() New static network filtering engine instance used at ${elapsed()}`);
 
-    staticExtFilteringEngine.freeze();
+    sxfeNew.commit();
     redirectEngine.freeze();
     filteringBehaviorChanged();
     ubolog(`loadFilterLists() All filters ready at ${elapsed()}`);
@@ -1098,10 +1108,10 @@ onBroadcast(msg => {
 //   Added `firstparty` argument: to avoid discarding cosmetic filters when
 //   applying 1st-party filters.
 
-µb.applyCompiledFilters = function(snfe, rawText, firstparty) {
+µb.applyCompiledFilters = function(snfe, sxfe, rawText, firstparty) {
     if ( rawText === '' ) { return; }
     snfe.fromCompiled(rawText);
-    staticExtFilteringEngine.fromCompiledContent(rawText, {
+    sxfe.fromCompiledContent(rawText, {
         skipGenericCosmetic: this.userSettings.ignoreGenericCosmeticFilters,
         skipCosmetic: !firstparty && !this.userSettings.parseAllABPHideFilters,
         // Don't bother loading filters if stream filtering is not supported.

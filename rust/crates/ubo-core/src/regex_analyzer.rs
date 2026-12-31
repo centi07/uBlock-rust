@@ -56,13 +56,17 @@ pub enum GroupKind {
 /// Syntax tree of a regular expression, `None` if it is not supported.
 pub fn parse(source: &str) -> Option<Node> {
     let chars = source.chars().collect();
-    Parser { chars, pos: 0 }.sequence(false)
+    Parser { chars, pos: 0, depth: 0 }.sequence(false)
 }
 
 struct Parser {
     chars: Vec<char>,
     pos: usize,
+    depth: usize,
 }
+
+/// The stack is limited, and running out of it is fatal to the whole module.
+const MAX_DEPTH: usize = 100;
 
 /// Escape sequences with a special meaning, inside and outside brackets.
 const SPECIAL_ESCAPED: &str = "\\0fnrtvbBsSwWdD";
@@ -199,7 +203,14 @@ impl Parser {
                 }
                 '|' => alternation.push(Node::Sequence(std::mem::take(&mut sequence))),
                 '[' => sequence.push(self.char_group()),
-                '(' => sequence.push(self.sequence(true)?),
+                '(' => {
+                    self.depth += 1;
+                    if self.depth > MAX_DEPTH {
+                        return None;
+                    }
+                    sequence.push(self.sequence(true)?);
+                    self.depth -= 1;
+                }
                 '{' => {
                     let (min, max) = self.repeats()?;
                     self.quantifier(&mut sequence, min, max)?;
@@ -482,6 +493,13 @@ mod tests {
         assert_eq!(literal_string(r"ab\d\.com"), "ab");
         assert_eq!(literal_string(r"\.com$"), ".com");
         assert_eq!(literal_string(r"\d+"), "");
+    }
+
+    #[test]
+    fn nesting() {
+        let nested = |n| format!("{}a{}", "(".repeat(n), ")".repeat(n));
+        assert!(parse(&nested(MAX_DEPTH)).is_some());
+        assert!(parse(&nested(200_000)).is_none());
     }
 
     #[test]

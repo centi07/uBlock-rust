@@ -35,10 +35,16 @@ pub struct SelectorOptions {
     pub adg_style_syntax: bool,
 }
 
+/// Each level is a nested call, and running out of stack is fatal to the whole
+/// module.
+const MAX_DEPTH: usize = 20;
+
 pub struct SelectorCompiler {
     host: Host,
     native_css_has: bool,
     as_procedural: bool,
+    /// Of the selectors which are arguments of operators
+    depth: usize,
     /// Why the last selector was rejected, if known.
     pub error: Option<String>,
 }
@@ -339,7 +345,7 @@ fn quote(s: &str) -> String {
 
 impl SelectorCompiler {
     pub fn new(host: Host, native_css_has: bool) -> Self {
-        Self { host, native_css_has, as_procedural: false, error: None }
+        Self { host, native_css_has, as_procedural: false, depth: 0, error: None }
     }
 
     /// Returns a CSS selector, or a JSON object if it is not enough.
@@ -370,6 +376,7 @@ impl SelectorCompiler {
             return Some(raw);
         }
         self.error = None;
+        self.depth = 0;
         match self.compile_selector(&raw)? {
             Compiled::Css(s) => Some(s),
             Compiled::Procedural(details) => Some(details.to_json(Some(&raw))),
@@ -588,7 +595,16 @@ impl SelectorCompiler {
         }
         let arg = serialize(args, false)?;
         match operator {
-            "content" | "if" | "if-not" | "shadow" => self.compile_selector(&arg).map(|compiled| compiled.to_json()),
+            "content" | "if" | "if-not" | "shadow" => {
+                self.depth += 1;
+                if self.depth > MAX_DEPTH {
+                    self.error = Some("too many nested selectors".into());
+                    return None;
+                }
+                let compiled = self.compile_selector(&arg)?;
+                self.depth -= 1;
+                Some(compiled.to_json())
+            }
             "has-text" | "matches-path" | "remove-attr" | "remove-class" => {
                 if arg.is_empty() {
                     self.error = Some("argument missing".into());
@@ -949,6 +965,15 @@ mod tests {
         assert_eq!(compile("a { display: none !important; }").as_deref(), Some("a"));
         assert_eq!(compile("> a"), None);
         assert_eq!(compile("a:unknown"), None);
+    }
+
+    #[test]
+    fn nesting() {
+        for operator in ["not", "has", "is", "if", "host"] {
+            let nested = |n| format!("{}b{}", format!("a:{operator}(").repeat(n), ")".repeat(n));
+            assert!(compile(&nested(20_000)).is_none(), "{operator}");
+        }
+        assert!(compile(&format!("a{}b{}", ":not(".repeat(20), ")".repeat(20))).is_some());
     }
 
     #[test]
