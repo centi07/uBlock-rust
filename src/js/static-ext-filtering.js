@@ -20,9 +20,9 @@
 */
 
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
+import { getExtEngine } from './ext-engine.js';
 import htmlFilteringEngine from './html-filtering.js';
 import httpheaderFilteringEngine from './httpheader-filtering.js';
-import logger from './logger.js';
 import scriptletFilteringEngine from './scriptlet-filtering.js';
 
 /*******************************************************************************
@@ -33,22 +33,17 @@ import scriptletFilteringEngine from './scriptlet-filtering.js';
   field 2: `##` or `#@#`
   field 3: selector
 
-  The purpose of the static extended filtering engine is to coarse-parse and
-  dispatch to appropriate specialized filtering engines. There are currently
-  three specialized filtering engines:
+  All filters are held in a single object implemented in Rust, from which the
+  specialized filtering engines retrieve what they need to enforce:
 
   - cosmetic filtering (aka "element hiding" in Adblock Plus)
   - scriptlet injection: selector starts with `script:inject`
     - New shorter syntax (1.15.12): `example.com##+js(bab-defuser.js)`
+  - response header filtering: selector is `^responseheader(...)`
   - html filtering: selector starts with `^`
 
   Depending on the specialized filtering engine, field 1 may or may not be
   optional.
-
-  The static extended filtering engine also offers parsing capabilities which
-  are available to all other specialized filtering engines. For example,
-  cosmetic and html filtering can ask the extended filtering engine to
-  compile/validate selectors.
 
 **/
 
@@ -76,88 +71,37 @@ const staticExtFilteringEngine = {
 //--------------------------------------------------------------------------
 
 staticExtFilteringEngine.reset = function() {
+    getExtEngine()?.reset();
     cosmeticFilteringEngine.reset();
     scriptletFilteringEngine.reset();
-    httpheaderFilteringEngine.reset();
     htmlFilteringEngine.reset();
 };
 
 staticExtFilteringEngine.freeze = function() {
-    cosmeticFilteringEngine.freeze();
+    getExtEngine()?.freeze();
     scriptletFilteringEngine.freeze();
-    httpheaderFilteringEngine.freeze();
-    htmlFilteringEngine.freeze();
 };
 
-staticExtFilteringEngine.compile = function(parser, writer) {
-    if ( parser.isExtendedFilter() === false ) { return false; }
-
-    if ( parser.hasError() ) {
-        logger.writeOne({
-            realm: 'message',
-            type: 'error',
-            text: `Invalid extended filter in ${writer.properties.get('name') || '?'}: ${parser.raw}`
-        });
-        return true;
-    }
-
-    // Scriptlet injection
-    if ( parser.isScriptletFilter() ) {
-        scriptletFilteringEngine.compile(parser, writer);
-        return true;
-    }
-
-    // Response header filtering
-    if ( parser.isResponseheaderFilter() ) {
-        httpheaderFilteringEngine.compile(parser, writer);
-        return true;
-    }
-
-    // HTML filtering
-    // TODO: evaluate converting Adguard's `$$` syntax into uBO's HTML
-    //       filtering syntax.
-    if ( parser.isHtmlFilter() ) {
-        htmlFilteringEngine.compile(parser, writer);
-        return true;
-    }
-
-    // Cosmetic filtering
-    if ( parser.isCosmeticFilter() ) {
-        cosmeticFilteringEngine.compile(parser, writer);
-        return true;
-    }
-
-    logger.writeOne({
-        realm: 'message',
-        type: 'error',
-        text: `Unknown extended filter in ${writer.properties.get('name') || '?'}: ${parser.raw}`
-    });
-    return true;
-};
-
-staticExtFilteringEngine.fromCompiledContent = function(reader, options) {
-    cosmeticFilteringEngine.fromCompiledContent(reader, options);
-    scriptletFilteringEngine.fromCompiledContent(reader, options);
-    httpheaderFilteringEngine.fromCompiledContent(reader, options);
-    htmlFilteringEngine.fromCompiledContent(reader, options);
+// `compiled` is the whole content of a compiled list
+staticExtFilteringEngine.fromCompiledContent = function(compiled, options) {
+    getExtEngine()?.addCompiled(
+        compiled,
+        options.skipCosmetic !== true,
+        options.skipGenericCosmetic !== true,
+        options.skipHTML !== true
+    );
 };
 
 staticExtFilteringEngine.toSelfie = async function() {
-    return {
-        cosmetic: cosmeticFilteringEngine.toSelfie(),
-        scriptlets: scriptletFilteringEngine.toSelfie(),
-        httpHeaders: httpheaderFilteringEngine.toSelfie(),
-        html: htmlFilteringEngine.toSelfie(),
-    };
+    return { data: getExtEngine().toSelfie() };
 };
 
 staticExtFilteringEngine.fromSelfie = async function(selfie) {
-    if ( typeof selfie !== 'object' || selfie === null ) { return false; }
-    cosmeticFilteringEngine.fromSelfie(selfie.cosmetic);
-    httpheaderFilteringEngine.fromSelfie(selfie.httpHeaders);
-    htmlFilteringEngine.fromSelfie(selfie.html);
-    const r = await scriptletFilteringEngine.fromSelfie(selfie.scriptlets);
-    return Boolean(r);
+    if ( selfie?.data instanceof Uint8Array === false ) { return false; }
+    this.reset();
+    if ( getExtEngine().fromSelfie(selfie.data) === false ) { return false; }
+    scriptletFilteringEngine.freeze();
+    return true;
 };
 
 /******************************************************************************/

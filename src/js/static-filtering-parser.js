@@ -19,7 +19,14 @@
     Home: https://github.com/gorhill/uBlock
 */
 
-import { FilterParser, SelectorCompiler } from './wasm-loader.js';
+import {
+    FilterParser,
+    SelectorCompiler,
+    directiveHints,
+    evaluateDirective,
+    pruneDirectives,
+    splitDirectives,
+} from './wasm-loader.js';
 import { ArglistParser } from './arglist-parser.js';
 import { JSONPath } from './jsonpath.js';
 
@@ -1177,42 +1184,6 @@ export const proceduralOperatorTokens = new Map([
 
 export const utils = (( ) => {
 
-    const preparserTokens = new Map([
-        [ 'ext_ublock', 'ublock' ],
-        [ 'ext_ubol', 'ubol' ],
-        [ 'ext_devbuild', 'devbuild' ],
-        [ 'env_brave', 'brave' ],
-        [ 'env_chromium', 'chromium' ],
-        [ 'env_edge', 'edge' ],
-        [ 'env_firefox', 'firefox' ],
-        [ 'env_legacy', 'legacy' ],
-        [ 'env_mobile', 'mobile' ],
-        [ 'env_mv3', 'mv3' ],
-        [ 'env_safari', 'safari' ],
-        [ 'cap_html_filtering', 'html_filtering' ],
-        [ 'cap_ipaddress', 'ipaddress' ],
-        [ 'false', 'false' ],
-        // Hoping ABP-only list maintainers can at least make use of it to
-        // help non-ABP content blockers better deal with filters benefiting
-        // only ABP.
-        [ 'ext_abp', 'false' ],
-        // Compatibility with other blockers
-        // https://adguard.com/kb/general/ad-filtering/create-own-filters/#conditions-directive
-        [ 'adguard', 'adguard' ],
-        [ 'adguard_app_android', 'false' ],
-        [ 'adguard_app_cli', 'false' ],
-        [ 'adguard_app_ios', 'false' ],
-        [ 'adguard_app_mac', 'false' ],
-        [ 'adguard_app_windows', 'false' ],
-        [ 'adguard_ext_android_cb', 'false' ],
-        [ 'adguard_ext_chromium', 'chromium' ],
-        [ 'adguard_ext_chromium_mv3', 'mv3' ],
-        [ 'adguard_ext_edge', 'edge' ],
-        [ 'adguard_ext_firefox', 'firefox' ],
-        [ 'adguard_ext_opera', 'chromium' ],
-        [ 'adguard_ext_safari', 'false' ],
-    ]);
-
     const toURL = url => {
         try {
             return new URL(url.trim());
@@ -1220,106 +1191,18 @@ export const utils = (( ) => {
         }
     };
 
-    // Useful reference:
-    // https://adguard.com/kb/general/ad-filtering/create-own-filters/#conditions-directive
+    // Directives are evaluated in Rust, see
+    // `rust/crates/ubo-core/src/sfp/preparser.rs`.
 
     class preparser {
-        static evaluateExprToken(token, env = []) {
-            const not = token.charCodeAt(0) === 0x21 /* ! */;
-            if ( not ) { token = token.slice(1); }
-            let state = preparserTokens.get(token);
-            if ( state === undefined ) {
-                if ( token.startsWith('cap_') === false ) { return; }
-                state = 'false';
-            }
-            return state === 'false' && not || env.includes(state) !== not;
-        }
-
         static evaluateExpr(expr, env = []) {
-            if ( expr.startsWith('(') && expr.endsWith(')') ) {
-                expr = expr.slice(1, -1);
-            }
-            const matches = Array.from(expr.matchAll(/(?:(?:&&|\|\|)\s+)?\S+/g));
-            if ( matches.length === 0 ) { return; }
-            if ( matches[0][0].startsWith('|') || matches[0][0].startsWith('&') ) { return; }
-            let result = this.evaluateExprToken(matches[0][0], env);
-            for ( let i = 1; i < matches.length; i++ ) {
-                const parts = matches[i][0].split(/ +/);
-                if ( parts.length !== 2 ) { return; }
-                const state = this.evaluateExprToken(parts[1], env);
-                if ( state === undefined ) { return; }
-                if ( parts[0] === '||' ) {
-                    result = result || state;
-                } else if ( parts[0] === '&&' ) {
-                    result = result && state;
-                } else {
-                    return;
-                }
-            }
-            return result;
+            return evaluateDirective(expr, env);
         }
 
         // This method returns an array of indices, corresponding to position in
         // the content string which should alternatively be parsed and discarded.
         static splitter(content, env = []) {
-            const reIf = /^!#(if|else|endif)\b([^\n]*)(?:[\n\r]+|$)/gm;
-            const stack = [];
-            const parts = [ 0 ];
-            let discard = false;
-
-            const shouldDiscard = ( ) => stack.some(v => v.known && v.discard);
-
-            const begif = details => {
-                if ( discard === false && details.known && details.discard ) {
-                    parts.push(details.pos);
-                    discard = true;
-                }
-                stack.push(details);
-            };
-
-            const endif = match => {
-                stack.pop();
-                const stopDiscard = shouldDiscard() === false;
-                if ( discard && stopDiscard ) {
-                    parts.push(match.index + match[0].length);
-                    discard = false;
-                }
-            };
-
-            for (;;) {
-                const match = reIf.exec(content);
-                if ( match === null ) { break; }
-
-                switch ( match[1] ) {
-                case 'if': {
-                    const result = this.evaluateExpr(match[2].trim(), env);
-                    begif({
-                        known: result !== undefined,
-                        discard: result === false,
-                        pos: match.index,
-                    });
-                    break;
-                }
-                case 'else': {
-                    if ( stack.length === 0 ) { break; }
-                    const details = stack[stack.length-1];
-                    endif(match);
-                    details.discard = details.discard === false;
-                    details.pos = match.index;
-                    begif(details);
-                    break;
-                }
-                case 'endif': {
-                    endif(match);
-                    break;
-                }
-                default:
-                    break;
-                }
-            }
-
-            parts.push(content.length);
-            return parts;
+            return Array.from(splitDirectives(content, env));
         }
 
         static expandIncludes(parts, env = []) {
@@ -1360,34 +1243,12 @@ export const utils = (( ) => {
             return out;
         }
 
-        static prune(content, env) {
-            const parts = this.splitter(content, env);
-            const out = [];
-            for ( let i = 0, n = parts.length; i < n; i += 2 ) {
-                const beg = parts[i+0];
-                const end = parts[i+1];
-                out.push(content.slice(beg, end));
-            }
-            return out.join('\n');
+        static prune(content, env = []) {
+            return pruneDirectives(content, env);
         }
 
         static getHints() {
-            const out = [];
-            const vals = new Set();
-            for ( const [ key, val ] of preparserTokens ) {
-                if ( vals.has(val) ) { continue; }
-                vals.add(val);
-                out.push(key);
-            }
-            return out;
-        }
-
-        static getTokens(env) {
-            const out = new Map();
-            for ( const [ key, val ] of preparserTokens ) {
-                out.set(key, val !== 'false' && env.includes(val));
-            }
-            return Array.from(out);
+            return directiveHints();
         }
     }
 

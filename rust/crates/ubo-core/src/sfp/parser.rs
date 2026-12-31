@@ -219,6 +219,15 @@ impl Ast {
         self.text(self.branch(NET_PATTERN))
     }
 
+    /// Name of a scriptlet followed by its arguments.
+    pub fn scriptlet_args(&self) -> Vec<&str> {
+        let nodes = self.descendants(self.branch(EXT_PATTERN_SCRIPTLET));
+        nodes
+            .filter(|&id| matches!(self.node(id).kind, EXT_PATTERN_SCRIPTLET_TOKEN | EXT_PATTERN_SCRIPTLET_ARG))
+            .map(|id| self.text(id))
+            .collect()
+    }
+
     /// Hostnames, entities, regular expressions, etc. in a filter option.
     pub fn domains(&self, kind: u32) -> impl Iterator<Item = DomainEntry<'_>> {
         let (mut not, mut bad) = (false, false);

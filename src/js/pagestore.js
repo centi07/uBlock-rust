@@ -25,6 +25,11 @@ import * as fc from './filtering-context.js';
 import * as frameManager from './vapi-contexts.js';
 
 import {
+    BY_HOST_RULE,
+    BY_STATIC_FILTER,
+    BY_URL_RULE,
+} from './static-net-filtering.js';
+import {
     hostnameFromURI,
     isNetworkURI,
 } from './uri-utils.js';
@@ -511,50 +516,32 @@ const PageStore = class {
             }
         }
 
-        const requestType = fctxt.type;
         const loggerEnabled = logger.enabled;
 
-        // Dynamic URL filtering.
-        let result = sessionURLFiltering.evaluateZ(
-            fctxt.getTabHostname(),
-            fctxt.url,
-            requestType
-        );
-        if ( result !== 0 && loggerEnabled ) {
-            fctxt.filter = sessionURLFiltering.toLogData();
-        }
-
-        // Dynamic hostname/type filtering.
-        if ( result === 0 && µb.userSettings.advancedUserEnabled ) {
-            result = sessionFirewall.evaluateCellZY(
-                fctxt.getTabHostname(),
-                fctxt.getHostname(),
-                requestType
-            );
-            if ( result !== 0 && result !== 3 && loggerEnabled ) {
-                fctxt.filter = sessionFirewall.toLogData();
-            }
-        }
-
-        // Static filtering has lowest precedence.
+        // In order: dynamic URL filtering, dynamic hostname/type filtering,
+        // static filtering.
         const { staticNetFilteringEngine: snfe } = µb;
-        if ( result === 0 || result === 3 ) {
-            result = snfe.matchRequest(fctxt);
-            if ( result !== 0 ) {
-                if ( loggerEnabled ) {
-                    fctxt.setFilter(snfe.toLogData());
-                }
-                // https://github.com/uBlockOrigin/uBlock-issues/issues/943
-                //   Blanket-except blocked aliased canonical hostnames?
-                if (
-                    result === 1 &&
-                    fctxt.aliasURL !== undefined &&
-                    snfe.isBlockImportant() === false &&
-                    this.shouldExceptCname(fctxt)
-                ) {
-                    return 2;
-                }
-            }
+        const outcome = snfe.filterRequest(
+            fctxt,
+            sessionURLFiltering,
+            sessionFirewall,
+            µb.userSettings.advancedUserEnabled
+        );
+        let result = outcome & 0b11;
+        if ( loggerEnabled ) {
+            this.logOutcome(fctxt, outcome);
+        }
+
+        // https://github.com/uBlockOrigin/uBlock-issues/issues/943
+        //   Blanket-except blocked aliased canonical hostnames?
+        if (
+            result === 1 &&
+            (outcome & BY_STATIC_FILTER) !== 0 &&
+            fctxt.aliasURL !== undefined &&
+            snfe.isBlockImportant() === false &&
+            this.shouldExceptCname(fctxt)
+        ) {
+            return 2;
         }
 
         // Click-to-load?
@@ -600,47 +587,29 @@ const PageStore = class {
 
         if ( this.isTrusted(fctxt) ) { return 0; }
 
-        const { staticNetFilteringEngine: snfe } = µb;
-        let result = snfe.matchHeaders(fctxt, ...headers);
-        if ( result === 0 ) { return 0; }
-
-        const loggerEnabled = logger.enabled;
-        if ( loggerEnabled ) {
-            fctxt.filter = snfe.toLogData();
+        const outcome = µb.staticNetFilteringEngine.filterHeaders(
+            fctxt,
+            headers,
+            sessionURLFiltering,
+            sessionFirewall,
+            µb.userSettings.advancedUserEnabled
+        );
+        if ( outcome !== 0 && logger.enabled ) {
+            this.logOutcome(fctxt, outcome);
         }
+        return outcome & 0b11;
+    }
 
-        // Dynamic filtering allow rules
-        // URL filtering
-        if (
-            result === 1 &&
-            sessionURLFiltering.evaluateZ(
-                fctxt.getTabHostname(),
-                fctxt.url,
-                fctxt.type
-            ) === 2
-        ) {
-            result = 2;
-            if ( loggerEnabled ) {
-                fctxt.filter = sessionURLFiltering.toLogData();
-            }
+    // Static filters might have been evaluated despite a matching rule, in
+    // which case they are what must be reported.
+    logOutcome(fctxt, outcome) {
+        if ( (outcome & BY_STATIC_FILTER) !== 0 ) {
+            fctxt.setFilter(µb.staticNetFilteringEngine.toLogData());
+        } else if ( (outcome & BY_URL_RULE) !== 0 ) {
+            fctxt.filter = sessionURLFiltering.toLogData();
+        } else if ( (outcome & BY_HOST_RULE) !== 0 ) {
+            fctxt.filter = sessionFirewall.toLogData();
         }
-        // Hostname filtering
-        if (
-            result === 1 &&
-            µb.userSettings.advancedUserEnabled &&
-            sessionFirewall.evaluateCellZY(
-                fctxt.getTabHostname(),
-                fctxt.getHostname(),
-                fctxt.type
-            ) === 2
-        ) {
-            result = 2;
-            if ( loggerEnabled ) {
-                fctxt.filter = sessionFirewall.toLogData();
-            }
-        }
-
-        return result;
     }
 
     redirectBlockedRequest(fctxt) {

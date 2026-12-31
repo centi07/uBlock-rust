@@ -45,6 +45,7 @@ import { filteringBehaviorChanged } from './broadcast.js';
 import { getTrustedTokens } from './trusted-tokens.js';
 import htmlFilteringEngine from './html-filtering.js';
 import { i18n$ } from './i18n.js';
+import { initWasm } from './wasm-loader.js';
 import io from './assets.js';
 import logger from './logger.js';
 import publicSuffixList from './publicsuffix.js';
@@ -1371,6 +1372,7 @@ async function onMessage(request) {
         if ( (request.hintUpdateToken || 0) === 0 ) {
             response.redirectResources = redirectEngine.getResourceDetails();
             response.preparseDirectiveEnv = vAPI.webextFlavor.env.slice();
+            await initWasm();
             response.preparseDirectiveHints = sfp.utils.preparser.getHints();
         }
         if ( request.hintUpdateToken !== µb.pageStoresToken ) {

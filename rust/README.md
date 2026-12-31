@@ -21,8 +21,9 @@
 - `make test-rust`: run the tests and the linter
 - `make firefox`: build the extension, including the module
 
-`SELFIE_VERSION` in `crates/ubo-core/src/snfe/mod.rs` must be increased whenever
-the layout of a serialized type changes.
+`SELFIE_VERSION` in `crates/ubo-core/src/snfe/mod.rs` and in
+`crates/ubo-core/src/ext/mod.rs` must be increased whenever the layout of a
+serialized type changes.
 
 `compare/` holds the scripts used to compare with the original JavaScript, a
 package of which is created with `tools/make-nodejs.sh`:
@@ -30,4 +31,18 @@ package of which is created with `tools/make-nodejs.sh`:
 - `parse.mjs`: syntax tree and compiled output of each line of a list
 - `mutate.mjs`: create odd and invalid filters out of a list, for the above
 - `match.mjs`, `facade.mjs`: outcome of network requests
+- `ext.mjs`: compilation and lookup of cosmetic, scriptlet, HTML and header
+  filters
+- `rules.mjs`: dynamic rules, and their precedence over static filters
 - `firefox-e2e.mjs`, `chrome-e2e.mjs`: the extension in an actual browser
+
+## Differences with the original
+
+`ext.mjs` and `rules.mjs` patch the original for the bugs below, which the Rust
+version does not have:
+
+- `#@#^responseheader(name)`, an exception for all sites, causes an exception to
+  be thrown whenever response headers are filtered
+- `.ad:matches-media(print)` loses its selector
+- `*#@#.ad` hides elements instead of being an exception
+- Changing a temporary URL rule can change the permanent one

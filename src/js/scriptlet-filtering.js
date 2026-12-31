@@ -26,9 +26,18 @@ import '../lib/regexanalyzer/regex.js';
 import * as makeScriptlets from './make-scriptlets.js';
 import * as scripting from './vapi-scripting.js';
 
-import { domainFromHostname, hostnameFromURI } from './uri-utils.js';
+import {
+    domainFromHostname,
+    entityFromHostname,
+    hostnameFromURI,
+} from './uri-utils.js';
+import {
+    getAcceptedCount,
+    getDiscardedCount,
+    getExtEngine,
+    siteArgs,
+} from './ext-engine.js';
 
-import { ScriptletFilteringEngine } from './scriptlet-filtering-core.js';
 import { builtinScriptlets } from './resources/scriptlets.js';
 import cacheStorage from './cachestorage.js';
 import logger from './logger.js';
@@ -128,11 +137,22 @@ function assembleMainWorldWrapper(mainCode, options) {
 
 /******************************************************************************/
 
-export class ScriptletFilteringEngineEx extends ScriptletFilteringEngine {
+class ScriptletFilteringEngine {
     constructor() {
-        super();
         this.isDevBuild = undefined;
         this.logLevel = 1;
+    }
+
+    get acceptedCount() {
+        return getAcceptedCount('scriptlet');
+    }
+
+    get discardedCount() {
+        return getDiscardedCount('scriptlet');
+    }
+
+    getFilterCount() {
+        return getExtEngine()?.scriptletCount() ?? 0;
     }
 
     async start() {
@@ -144,21 +164,14 @@ export class ScriptletFilteringEngineEx extends ScriptletFilteringEngine {
     }
 
     reset() {
-        super.reset();
         scripting.reset();
         makeScriptlets.resetAll();
     }
 
+    // To be called whenever new filters are ready to be used
     freeze() {
-        super.freeze();
         scripting.reset();
         this.resetCompiler();
-    }
-
-    fromSelfie(selfie) {
-        scripting.reset();
-        this.resetCompiler();
-        return super.fromSelfie(selfie);
     }
 
     resetCompiler() {
@@ -178,10 +191,12 @@ export class ScriptletFilteringEngineEx extends ScriptletFilteringEngine {
     getContentScripts(url, options = {}) {
         const hostname = hostnameFromURI(url);
         const domain = domainFromHostname(hostname);
-        const map = this.scriptletDB.retrieveOne(hostname, domain);
+        const scriptlets = JSON.parse(
+            getExtEngine()?.scriptletsForSite(hostname, domain) ?? '[]'
+        );
         makeScriptlets.resetFramework();
-        for ( const [ rawargs, details ] of map ) {
-            details.args = JSON.parse(rawargs);
+        for ( const details of scriptlets ) {
+            details.args = JSON.parse(details.args);
             details.trustedSource = true;
             makeScriptlets.compile('uBlock', details);
         }
@@ -262,7 +277,14 @@ export class ScriptletFilteringEngineEx extends ScriptletFilteringEngine {
                 return false;
             }
         }
-        return super.retrieve(request);
+        const ancestors = [];
+        for ( const { hostname, domain } of request.ancestors ?? [] ) {
+            ancestors.push(hostname, entityFromHostname(hostname, domain));
+        }
+        return getExtEngine()?.scriptlets(
+            ...siteArgs(request.hostname, request.domain, request.url),
+            ancestors
+        );
     }
 
     toLogger(request, filters) {
@@ -318,7 +340,7 @@ export class ScriptletFilteringEngineEx extends ScriptletFilteringEngine {
 
 /******************************************************************************/
 
-const scriptletFilteringEngine = new ScriptletFilteringEngineEx();
+const scriptletFilteringEngine = new ScriptletFilteringEngine();
 
 export default scriptletFilteringEngine;
 

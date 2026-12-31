@@ -30,10 +30,15 @@ import init from './wasm/ubo.js';
 
 let loading;
 
+// To be used where there is a sensible answer to give while not ready.
+export let wasmReady = false;
+
 // The content of the module needs to be provided only where it can't be
 // fetched, i.e. Node.
 export function initWasm(source) {
-    loading ??= init(source && { module_or_path: source });
+    loading ??= init(source && { module_or_path: source }).then(( ) => {
+        wasmReady = true;
+    });
     return loading;
 }
 

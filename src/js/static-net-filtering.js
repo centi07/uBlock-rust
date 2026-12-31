@@ -3487,6 +3487,20 @@ class ModifierResult {
     }
 }
 
+// Origin of the outcome of a request, see filterRequest()
+export const BY_URL_RULE = 1 << 3;
+export const BY_HOST_RULE = 1 << 4;
+export const BY_STATIC_FILTER = 1 << 5;
+
+function flattenHeaders(headers) {
+    const out = [];
+    for ( const { name, value } of headers.flat() ) {
+        if ( typeof value !== 'string' ) { continue; }
+        out.push(name, value);
+    }
+    return out;
+}
+
 export class StaticNetFilteringEngine {
     #engine;
     #isBlockImportant = false;
@@ -3571,7 +3585,14 @@ export class StaticNetFilteringEngine {
         return true;
     }
 
+    // Either the content of a compiled list, or an instance of
+    // CompiledListReader
     fromCompiled(reader) {
+        if ( typeof reader === 'string' ) {
+            this.#engine.addCompiled(reader);
+            this.requestHeaderHostnames = new Set(this.#engine.requestHeaderHostnames());
+            return;
+        }
         const parts = [];
         for ( const id of [ 'GOOD', 'BAD', 'REQUESTHEADER' ] ) {
             const block = reader.blocks.get(`NETWORK_FILTERS:${id}`);
@@ -3652,13 +3673,48 @@ export class StaticNetFilteringEngine {
 
     matchHeaders(fctxt, ...headers) {
         if ( this.#engine === undefined ) { return 0; }
-        const flat = [];
-        for ( const { name, value } of headers.flat() ) {
-            if ( typeof value !== 'string' ) { continue; }
-            flat.push(name, value);
-        }
         this.#setRequest(fctxt);
-        return this.#toVerdict(this.#engine.matchHeaders(flat));
+        return this.#toVerdict(this.#engine.matchHeaders(flattenHeaders(headers)));
+    }
+
+    /**
+     * Evaluates dynamic rules, then static filters where no rule applies.
+     * @param {FilteringContext} fctxt - The filtering context
+     * @param {DynamicURLRuleFiltering} urlRules
+     * @param {DynamicHostRuleFiltering} hostRules
+     * @param {boolean} useHostRules
+     *
+     * @returns {integer} Bits 0-1: 0=no match, 1=block, 2=allow. Other bits
+     *   tell which engines have log data about the result, see `BY_...`.
+     */
+    filterRequest(fctxt, urlRules, hostRules, useHostRules) {
+        if ( this.#engine === undefined ) { return 0; }
+        this.#setRequest(fctxt);
+        return this.#toOutcome(this.#engine.filterRequest(
+            fctxt.type,
+            urlRules.rules,
+            hostRules.rules,
+            useHostRules
+        ));
+    }
+
+    // Same as above for static filters which depend on response headers. These
+    // are evaluated first, and only `allow` rules can override them.
+    filterHeaders(fctxt, headers, urlRules, hostRules, useHostRules) {
+        if ( this.#engine === undefined ) { return 0; }
+        this.#setRequest(fctxt);
+        return this.#toOutcome(this.#engine.filterHeaders(
+            fctxt.type,
+            flattenHeaders(headers),
+            urlRules.rules,
+            hostRules.rules,
+            useHostRules
+        ));
+    }
+
+    #toOutcome(result) {
+        this.#isBlockImportant = (result & 0b100) !== 0;
+        return result & ~0b100;
     }
 
     redirectRequest(redirectEngine, fctxt) {

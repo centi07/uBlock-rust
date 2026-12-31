@@ -19,8 +19,12 @@
     Home: https://github.com/gorhill/uBlock
 */
 
-import { StaticExtFilteringHostnameDB } from './static-ext-filtering-db.js';
-import { entityFromHostname } from './uri-utils.js';
+import {
+    getAcceptedCount,
+    getDiscardedCount,
+    getExtEngine,
+    siteArgs,
+} from './ext-engine.js';
 import logger from './logger.js';
 import { sessionFirewall } from './filtering-engines.js';
 import µb from './background.js';
@@ -28,23 +32,18 @@ import µb from './background.js';
 /******************************************************************************/
 
 const pselectors = new Map();
-const duplicates = new Set();
 
-const filterDB = new StaticExtFilteringHostnameDB();
-
-let acceptedCount = 0;
-let discardedCount = 0;
 let docRegister;
 
 const htmlFilteringEngine = {
     get acceptedCount() {
-        return acceptedCount;
+        return getAcceptedCount('html');
     },
     get discardedCount() {
-        return discardedCount;
+        return getDiscardedCount('html');
     },
     getFilterCount() {
-        return filterDB.size;
+        return getExtEngine()?.htmlCount() ?? 0;
     },
 };
 
@@ -310,92 +309,18 @@ function applyCSSSelector(details, selector) {
     return modified;
 }
 
-function logError(writer, msg) {
-    logger.writeOne({
-        realm: 'message',
-        type: 'error',
-        text: msg.replace('{who}', writer.properties.get('name') || '?')
-    });
-}
-
+// Release what was derived from the filters
 htmlFilteringEngine.reset = function() {
-    filterDB.clear();
     pselectors.clear();
-    duplicates.clear();
-    acceptedCount = 0;
-    discardedCount = 0;
-};
-
-htmlFilteringEngine.freeze = function() {
-    duplicates.clear();
-    filterDB.collectGarbage();
-};
-
-htmlFilteringEngine.compile = function(parser, writer) {
-    const isException = parser.isException();
-    const { raw, compiled } = parser.result;
-    if ( compiled === undefined ) {
-        return logError(writer, `Invalid HTML filter in {who}: ##${raw}`);
-    }
-
-    writer.select('HTML_FILTERS');
-
-    // Only exception filters are allowed to be global.
-    if ( parser.hasOptions() === false ) {
-        if ( isException ) {
-            writer.push([ 64, '', `-${compiled}` ]);
-        }
-        return;
-    }
-
-    const compiledFilters = [];
-    let hasOnlyNegated = true;
-    for ( const { hn, not, bad } of parser.getExtFilterDomainIterator() ) {
-        if ( bad ) { continue; }
-        if ( not === false ) {
-            hasOnlyNegated = false;
-        }
-        if ( isException && not ) { continue; }
-        const prefix = isException || not ? '-' : '+';
-        compiledFilters.push([ 64, hn, `${prefix}${compiled}` ]);
-    }
-
-    // Not allowed since it's equivalent to forbidden generic HTML filters
-    if ( isException === false && hasOnlyNegated ) {
-        return logError(writer, `Invalid HTML filter in {who}: ##${raw}`);
-    }
-
-    writer.pushMany(compiledFilters);
-};
-
-htmlFilteringEngine.fromCompiledContent = function(reader) {
-    // Don't bother loading filters if stream filtering is not supported.
-    if ( µb.canFilterResponseData === false ) { return; }
-
-    reader.select('HTML_FILTERS');
-
-    while ( reader.next() ) {
-        acceptedCount += 1;
-        const fingerprint = reader.fingerprint();
-        if ( duplicates.has(fingerprint) ) {
-            discardedCount += 1;
-            continue;
-        }
-        duplicates.add(fingerprint);
-        const args = reader.args();
-        filterDB.store(args[1], args[2]);
-    }
 };
 
 htmlFilteringEngine.retrieve = function(fctxt) {
-    const all = new Set();
     const hostname = fctxt.getHostname();
-    filterDB.retrieveSpecifics(all, hostname);
-    const entity = entityFromHostname(hostname, fctxt.getDomain());
-    filterDB.retrieveSpecifics(all, entity);
-    filterDB.retrieveSpecificsByRegex(all, hostname, fctxt.url);
-    filterDB.retrieveGenerics(all);
-    if ( all.size === 0 ) { return; }
+    // Prefix: '+' for selectors to apply, '-' for excepted ones
+    const all = getExtEngine()?.html(
+        ...siteArgs(hostname, fctxt.getDomain(), fctxt.url)
+    ) ?? [];
+    if ( all.length === 0 ) { return; }
 
     // https://github.com/gorhill/uBlock/issues/2835
     //   Do not filter if the site is under an `allow` rule.
@@ -407,10 +332,9 @@ htmlFilteringEngine.retrieve = function(fctxt) {
     const plains = new Set();
     const procedurals = new Set();
     for ( const s of all ) {
-        if ( s.charCodeAt(0) === 0x2D /* - */ ) { continue; }
         const selector = s.slice(1);
         const isProcedural = selector.startsWith('{');
-        if ( all.has(`-${selector}`) ) {
+        if ( s.startsWith('-') ) {
             logOne(fctxt, 1, isProcedural ? JSON.parse(selector).raw : selector);
         } else if ( isProcedural ) {
             procedurals.add(selector);
@@ -439,15 +363,6 @@ htmlFilteringEngine.apply = function(doc, details, selectors) {
     }
     docRegister = undefined;
     return modified;
-};
-
-htmlFilteringEngine.toSelfie = function() {
-    return filterDB.toSelfie();
-};
-
-htmlFilteringEngine.fromSelfie = function(selfie) {
-    filterDB.fromSelfie(selfie);
-    pselectors.clear();
 };
 
 /******************************************************************************/

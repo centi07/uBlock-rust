@@ -24,13 +24,16 @@
 pub mod arglist;
 pub mod biditrie;
 pub mod css;
+pub mod ext;
 pub mod hntrie;
 pub mod js;
 pub mod jsonpath;
+pub mod list;
 pub mod psl;
 pub mod punycode;
 pub mod regex;
 pub mod regex_analyzer;
+pub mod rules;
 pub mod sfp;
 pub mod snfe;
 pub mod uri;

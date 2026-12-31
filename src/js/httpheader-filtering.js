@@ -19,19 +19,17 @@
     Home: https://github.com/gorhill/uBlock
 */
 
-import { StaticExtFilteringHostnameDB } from './static-ext-filtering-db.js';
-import { entityFromHostname } from './uri-utils.js';
+import {
+    getAcceptedCount,
+    getDiscardedCount,
+    getExtEngine,
+    siteArgs,
+} from './ext-engine.js';
 import logger from './logger.js';
 import { sessionFirewall } from './filtering-engines.js';
 import µb from './background.js';
 
 /******************************************************************************/
-
-const duplicates = new Set();
-const filterDB = new StaticExtFilteringHostnameDB();
-
-let acceptedCount = 0;
-let discardedCount = 0;
 
 const headerIndexFromName = function(name, headers, start = 0) {
     for ( let i = start; i < headers.length; i++ ) {
@@ -56,87 +54,22 @@ const logOne = function(isException, token, fctxt) {
 
 const httpheaderFilteringEngine = {
     get acceptedCount() {
-        return acceptedCount;
+        return getAcceptedCount('header');
     },
     get discardedCount() {
-        return discardedCount;
-    }
-};
-
-httpheaderFilteringEngine.reset = function() {
-    filterDB.clear();
-    duplicates.clear();
-    acceptedCount = 0;
-    discardedCount = 0;
-};
-
-httpheaderFilteringEngine.freeze = function() {
-    duplicates.clear();
-    filterDB.collectGarbage();
-};
-
-httpheaderFilteringEngine.compile = function(parser, writer) {
-    writer.select('HTTPHEADER_FILTERS');
-
-    const isException = parser.isException();
-    const headerName = parser.getResponseheaderName();
-
-    // Tokenless is meaningful only for exception filters.
-    if ( headerName === '' && isException === false ) { return; }
-
-    // Only exception filters are allowed to be global.
-    if ( parser.hasOptions() === false ) {
-        if ( isException ) {
-            writer.push([ 64, '', 1, headerName ]);
-        }
-        return;
-    }
-
-    // https://github.com/gorhill/uBlock/issues/3375
-    //   Ignore instances of exception filter with negated hostnames,
-    //   because there is no way to create an exception to an exception.
-
-    for ( const { hn, not, bad } of parser.getExtFilterDomainIterator() ) {
-        if ( bad ) { continue; }
-        const prefix = ((isException ? 1 : 0) ^ (not ? 1 : 0)) ? '-' : '+';
-        writer.push([ 64, hn, `${prefix}${headerName}` ]);
-    }
-};
-
-// 01234567890123456789
-// responseheader(name)
-//                ^   ^
-//               15  -1
-
-httpheaderFilteringEngine.fromCompiledContent = function(reader) {
-    reader.select('HTTPHEADER_FILTERS');
-
-    while ( reader.next() ) {
-        acceptedCount += 1;
-        const fingerprint = reader.fingerprint();
-        if ( duplicates.has(fingerprint) ) {
-            discardedCount += 1;
-            continue;
-        }
-        duplicates.add(fingerprint);
-        const args = reader.args();
-        filterDB.store(args[1], args[2]);
+        return getDiscardedCount('header');
     }
 };
 
 httpheaderFilteringEngine.apply = function(fctxt, headers) {
-    if ( filterDB.size === 0 ) { return; }
-
     const hostname = fctxt.getHostname();
     if ( hostname === '' ) { return; }
 
-    const all = new Set();
-    filterDB.retrieveSpecifics(all, hostname);
-    const entity = entityFromHostname(hostname, fctxt.getDomain());
-    filterDB.retrieveSpecifics(all, entity);
-    filterDB.retrieveSpecificsByRegex(all, hostname, fctxt.url);
-    filterDB.retrieveGenerics(all);
-    if ( all.size === 0 ) { return; }
+    // Prefix: '+' for headers to remove, '-' for exceptions
+    const names = getExtEngine()?.headers(
+        ...siteArgs(hostname, fctxt.getDomain(), fctxt.url)
+    ) ?? [];
+    if ( names.length === 0 ) { return; }
 
     // https://github.com/gorhill/uBlock/issues/2835
     //   Do not filter response headers if the site is under an `allow` rule.
@@ -144,32 +77,17 @@ httpheaderFilteringEngine.apply = function(fctxt, headers) {
         if ( sessionFirewall.evaluateCellZY(hostname, hostname, '*') === 2 ) { return; }
     }
 
-    // Split filters in different groups
-    const filters = new Set();
-    const exceptions = new Set();
-    for ( const s of all ) {
-        const selector = s.slice(1);
-        if ( s.charCodeAt(0) === 0x2D /* - */ ) {
-            exceptions.add(selector);
-        } else {
-            filters.add(selector);
-        }
-    }
-
-    const hasGlobalException = exceptions.has('');
-
     let modified = false;
-    let i = 0;
 
-    for ( const name of filters ) {
-        const isExcepted = hasGlobalException || exceptions.has(name);
-        if ( isExcepted ) {
+    for ( const entry of names ) {
+        const name = entry.slice(1);
+        if ( entry.startsWith('-') ) {
             if ( logger.enabled ) {
-                logOne(true, hasGlobalException ? '' : name, fctxt);
+                logOne(true, name, fctxt);
             }
             continue;
         }
-        i = 0;
+        let i = 0;
         for (;;) {
             i = headerIndexFromName(name, headers, i);
             if ( i === -1 ) { break; }
@@ -182,14 +100,6 @@ httpheaderFilteringEngine.apply = function(fctxt, headers) {
     }
 
     return modified;
-};
-
-httpheaderFilteringEngine.toSelfie = function() {
-    return filterDB.toSelfie();
-};
-
-httpheaderFilteringEngine.fromSelfie = function(selfie) {
-    filterDB.fromSelfie(selfie);
 };
 
 /******************************************************************************/

@@ -21,14 +21,6 @@
 
 /******************************************************************************/
 
-import * as sfp from './static-filtering-parser.js';
-
-import { CompiledListReader, CompiledListWriter } from './static-filtering-io.js';
-import {
-    FilterCompiler,
-    MAX_TOKEN_LENGTH,
-    StaticNetFilteringEngine,
-} from './static-net-filtering.js';
 import { LineIterator, orphanizeString } from './text-utils.js';
 import { broadcast, filteringBehaviorChanged, onBroadcast } from './broadcast.js';
 import { i18n, i18n$ } from './i18n.js';
@@ -38,7 +30,9 @@ import {
     permanentURLFiltering,
 } from './filtering-engines.js';
 import { ubolog, ubologSet } from './console.js';
+import { StaticNetFilteringEngine } from './static-net-filtering.js';
 
+import { compileList } from './wasm-loader.js';
 import cosmeticFilteringEngine from './cosmetic-filtering.js';
 import { getTrustedTokens } from './trusted-tokens.js';
 import { hostnameFromURI } from './uri-utils.js';
@@ -1078,75 +1072,25 @@ onBroadcast(msg => {
 /******************************************************************************/
 
 µb.compileFilters = function(rawText, details = {}) {
-    const writer = new CompiledListWriter();
-
-    // Populate the writer with information potentially useful to the
-    // client compilers.
-    if ( details.assetKey ) {
-        writer.properties.set('name', details.assetKey);
-    }
-    const assetName = details.assetKey ? details.assetKey : '?';
-    const parser = new sfp.AstFilterParser({
-        trustedSource: details.trustedSource === true,
-        maxTokenLength: MAX_TOKEN_LENGTH,
-        nativeCssHas: vAPI.webextFlavor.env.includes('native_css_has'),
-        canFilterResponseBody: µb.canFilterResponseData,
-        trustedTokens: getTrustedTokens(),
-    });
-    const compiler = new FilterCompiler();
-    const lineIter = new LineIterator(
-        sfp.utils.preparser.prune(rawText, vAPI.webextFlavor.env)
+    const { env } = vAPI.webextFlavor;
+    const [ compiled, ...errors ] = compileList(
+        rawText,
+        details.assetKey || '?',
+        details.trustedSource === true,
+        Array.from(getTrustedTokens()),
+        env.includes('native_css_has'),
+        µb.canFilterResponseData === true,
+        µb.hiddenSettings.allowGenericProceduralFilters === true,
+        Array.from(redirectEngine.aliases).flat(),
+        env
     );
-
-    compiler.start(writer);
-
-    while ( lineIter.eot() === false ) {
-        let line = lineIter.next();
-
-        while ( line.endsWith(' \\') ) {
-            if ( lineIter.peek(4) !== '    ' ) { break; }
-            line = line.slice(0, -2).trim() + lineIter.next().trim();
-        }
-
-        parser.parse(line);
-
-        if ( parser.isFilter() === false ) { continue; }
-        if ( parser.hasError() ) {
-            logger.writeOne({
-                realm: 'message',
-                type: 'error',
-                text: `Invalid filter (${assetName}): ${parser.raw}`
-            });
-            continue;
-        }
-
-        if ( parser.isExtendedFilter() ) {
-            staticExtFilteringEngine.compile(parser, writer);
-            continue;
-        }
-
-        if ( parser.isNetworkFilter() === false ) { continue; }
-
-        if ( compiler.compile(parser, writer) ) { continue; }
-        if ( compiler.error !== undefined ) {
-            logger.writeOne({
-                realm: 'message',
-                type: 'error',
-                text: compiler.error
-            });
-        }
+    for ( const text of errors ) {
+        logger.writeOne({ realm: 'message', type: 'error', text });
     }
-
-    compiler.finish(writer);
-    parser.finish();
-
     // https://github.com/uBlockOrigin/uBlock-issues/issues/1365
     //   Embed version into compiled list itself: it is encoded in as the
     //   first digits followed by a whitespace.
-    const compiledContent
-        = `${this.systemSettings.compiledMagic}\n` + writer.toString();
-
-    return compiledContent;
+    return `${this.systemSettings.compiledMagic}\n${compiled}`;
 };
 
 /******************************************************************************/
@@ -1157,11 +1101,12 @@ onBroadcast(msg => {
 
 µb.applyCompiledFilters = function(snfe, rawText, firstparty) {
     if ( rawText === '' ) { return; }
-    const reader = new CompiledListReader(rawText);
-    snfe.fromCompiled(reader);
-    staticExtFilteringEngine.fromCompiledContent(reader, {
+    snfe.fromCompiled(rawText);
+    staticExtFilteringEngine.fromCompiledContent(rawText, {
         skipGenericCosmetic: this.userSettings.ignoreGenericCosmeticFilters,
-        skipCosmetic: !firstparty && !this.userSettings.parseAllABPHideFilters
+        skipCosmetic: !firstparty && !this.userSettings.parseAllABPHideFilters,
+        // Don't bother loading filters if stream filtering is not supported.
+        skipHTML: µb.canFilterResponseData === false,
     });
 };
 

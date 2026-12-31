@@ -32,6 +32,7 @@ pub use consts::{type_value, ModifierType, MAX_TOKEN_LENGTH, METHOD_NAMES};
 pub use log::LogData;
 pub use request::RequestDetails;
 
+use crate::list::section;
 use consts::*;
 use log::LogBuilder;
 use request::{KnownTokens, Request};
@@ -477,14 +478,4 @@ fn resolve_modifiers(results: Vec<Modifier>) -> Vec<Modifier> {
     add.append(&mut important);
     add.append(&mut remove);
     add
-}
-
-/// Lines of a named section of a compiled list.
-fn section<'a>(compiled: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
-    let start = format!("#block-start-{name}\n");
-    let body = compiled.find(&start).map_or("", |i| {
-        let body = &compiled[i + start.len()..];
-        &body[..body.find(&format!("#block-end-{name}")).unwrap_or(body.len())]
-    });
-    body.lines()
 }

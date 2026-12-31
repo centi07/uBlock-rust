@@ -26,10 +26,14 @@
 //! the call is in progress, at least up to version 12.4. Strings and `Vec` are
 //! fine.
 
+mod ext;
 mod parser;
+mod rules;
 
 use js_sys::Function;
+use rules::{call_domain_of, HostRules, UrlRules};
 use ubo_core::regex::Regex;
+use ubo_core::rules::{filter_headers, filter_request, Rules};
 use ubo_core::snfe::{type_value, Engine, LogData, Modifier, ModifierType, RequestDetails, Verdict};
 use wasm_bindgen::prelude::*;
 
@@ -105,10 +109,7 @@ impl NetEngine {
     /// `domain_of` returns the registrable domain of a hostname.
     #[wasm_bindgen(constructor)]
     pub fn new(domain_of: Function) -> Self {
-        let domain_of = move |hostname: &str| {
-            let result = domain_of.call1(&JsValue::NULL, &hostname.into());
-            result.ok().and_then(|v| v.as_string()).unwrap_or_default()
-        };
+        let domain_of = move |hostname: &str| call_domain_of(&domain_of, hostname);
         Self { engine: Engine::new(compile_regex, Box::new(domain_of)), request: Request::default() }
     }
 
@@ -182,9 +183,36 @@ impl NetEngine {
     /// Headers are a flat list of names and values.
     #[wasm_bindgen(js_name = matchHeaders)]
     pub fn match_headers(&mut self, headers: Vec<String>) -> u32 {
-        let headers = headers.as_chunks::<2>().0.iter().map(|[name, value]| (name.clone(), value.clone())).collect();
-        let verdict = self.engine.match_headers(&self.request.details(), headers);
+        let verdict = self.engine.match_headers(&self.request.details(), to_pairs(headers));
         self.result(verdict)
+    }
+
+    /// Same as `matchRequest()`, after the rules created by the user. Bits 3
+    /// to 5 tell which of URL-based rules, hostname-based rules and static
+    /// filters have details about the result.
+    #[wasm_bindgen(js_name = filterRequest)]
+    pub fn filter_request(&mut self, kind: &str, urls: &mut UrlRules, hosts: &mut HostRules, use_hosts: bool) -> u32 {
+        let HostRules { rules: hosts, domain_of } = hosts;
+        let domain_of = |hostname: &str| call_domain_of(domain_of, hostname);
+        let mut rules = Rules { urls: &mut urls.0, hosts: use_hosts.then_some(hosts), domain_of: &domain_of };
+        filter_request(&mut self.engine, &mut rules, &self.request.details(), kind)
+    }
+
+    /// Same as `matchHeaders()`, unless there is an `allow` rule. The result
+    /// is as in `filterRequest()`.
+    #[wasm_bindgen(js_name = filterHeaders)]
+    pub fn filter_headers(
+        &mut self,
+        kind: &str,
+        headers: Vec<String>,
+        urls: &mut UrlRules,
+        hosts: &mut HostRules,
+        use_hosts: bool,
+    ) -> u32 {
+        let HostRules { rules: hosts, domain_of } = hosts;
+        let domain_of = |hostname: &str| call_domain_of(domain_of, hostname);
+        let mut rules = Rules { urls: &mut urls.0, hosts: use_hosts.then_some(hosts), domain_of: &domain_of };
+        filter_headers(&mut self.engine, &mut rules, &self.request.details(), kind, to_pairs(headers))
     }
 
     fn result(&self, verdict: Verdict) -> u32 {
@@ -219,6 +247,11 @@ impl NetEngine {
         let modifier = Modifier { unit, reported, token_hash, bits, value: String::new() };
         log_to_js(self.engine.modifier_log_data(&modifier))
     }
+}
+
+fn to_pairs(flat: Vec<String>) -> Vec<(String, String)> {
+    let mut flat = flat.into_iter();
+    std::iter::from_fn(|| Some((flat.next()?, flat.next()?))).collect()
 }
 
 fn log_to_js(data: LogData) -> Vec<JsValue> {

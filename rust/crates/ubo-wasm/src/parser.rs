@@ -23,7 +23,9 @@
 //! side.
 
 use super::compile_regex;
-use ubo_core::sfp::{self, Host, Parser, ParserOptions, SelectorOptions};
+use ubo_core::js::Utf16Offsets;
+use ubo_core::list::{compile_list, ListOptions};
+use ubo_core::sfp::{self, preparser, Host, Parser, ParserOptions, SelectorOptions};
 use ubo_core::snfe::compiler::{self, Error, Section};
 use wasm_bindgen::prelude::*;
 
@@ -205,4 +207,64 @@ impl SelectorCompiler {
     pub fn error(&self) -> Option<String> {
         self.0.error.clone()
     }
+}
+
+fn as_strs(strings: &[String]) -> Vec<&str> {
+    strings.iter().map(String::as_str).collect()
+}
+
+/// Returns the compiled list, followed by errors. `aliases` is a flat list of
+/// alias and name of scriptlets.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = compileList)]
+pub fn compile_filter_list(
+    text: &str,
+    name: &str,
+    trusted_source: bool,
+    trusted_tokens: Vec<String>,
+    native_css_has: bool,
+    can_filter_response_body: bool,
+    generic_procedural: bool,
+    aliases: Vec<String>,
+    env: Vec<String>,
+) -> Vec<String> {
+    let options = ParserOptions {
+        trusted_source,
+        trusted_tokens: Some(trusted_tokens.into_iter().collect()),
+        native_css_has,
+        can_filter_response_body,
+        ..Default::default()
+    };
+    let aliases = aliases.as_chunks::<2>().0.iter();
+    let list_options = ListOptions {
+        name,
+        env: &as_strs(&env),
+        scriptlet_aliases: aliases.map(|[alias, name]| (alias.as_str(), name.as_str())).collect(),
+        generic_procedural,
+    };
+    let compiled = compile_list(&mut Parser::new(HOST, options), text, &list_options);
+    [vec![compiled.content], compiled.errors].concat()
+}
+
+/// `undefined` if the expression is not valid.
+#[wasm_bindgen(js_name = evaluateDirective)]
+pub fn evaluate_directive(expr: &str, env: Vec<String>) -> Option<bool> {
+    preparser::evaluate(expr, &as_strs(&env))
+}
+
+/// Positions between which content must alternatively be kept and discarded.
+#[wasm_bindgen(js_name = splitDirectives)]
+pub fn split_directives(content: &str, env: Vec<String>) -> Vec<u32> {
+    let offsets = Utf16Offsets::new(content);
+    preparser::split(content, &as_strs(&env)).into_iter().map(|pos| offsets.get(pos as u32)).collect()
+}
+
+#[wasm_bindgen(js_name = pruneDirectives)]
+pub fn prune_directives(content: &str, env: Vec<String>) -> String {
+    preparser::prune(content, &as_strs(&env)).into_owned()
+}
+
+#[wasm_bindgen(js_name = directiveHints)]
+pub fn directive_hints() -> Vec<String> {
+    preparser::hints().into_iter().map(str::to_owned).collect()
 }
